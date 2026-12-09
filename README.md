@@ -78,7 +78,7 @@ Proceeds are everything the pool holds or has paid out in claims, minus outstand
 | The deadline passed without a top-up (operator absent, someone did not fund) | Anyone runs `close-expired-funding-attempt`, then you run `refund`. |
 | The validator is running | Run `claim` whenever you like to collect rewards that have arrived. |
 | The group wants to stop, or the operator has disappeared | Any credited person runs `request-exit`, checks the beacon chain for `exit_epoch`, and everyone claims once the ETH arrives. |
-| The validator exits some other way (the operator's signed exit message, slashing, or its balance falling too low) | The ETH reaches the pool after the same wait as any exit. Claim it. |
+| The validator exits some other way (the operator's signed exit message, slashing, or its balance falling too low) | The ETH reaches the pool after the usual exit wait, or at least about 36 days after a slashing, then the sweep. Claim it. |
 | Your address cannot receive ETH | Claim or refund to another address; see "Redirected payouts" in [`COMMANDS.md`](COMMANDS.md). |
 
 An exit takes time even when it works. A request only counts once the validator has been active for 256 epochs (about 27 hours). After that it takes at least five epochs (about 32 minutes) to the exit epoch, longer when the exit queue is full. Then another 256 epochs (about 27 hours) until the validator is withdrawable, then typically up to about nine days for the beacon chain's withdrawal sweep to reach it. A slashed validator waits at least 8,192 epochs, about 36 days.
