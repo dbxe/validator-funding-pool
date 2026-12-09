@@ -301,8 +301,6 @@ What it does not cover, each with its trigger:
 
 The harness is an instrument, not an invariant: §3 gains no row for it. What it does is make the rows that are already there fail loudly when the composition around them breaks.
 
-**The ERC-7730 descriptor is a placeholder and is not submitted.** `clear-signing/calldata-ValidatorFundingPool.json` binds to the zero address because no mainnet pool exists yet, and submission has preconditions that cannot be met before deployment: the real pool address must be substituted, the contract must be verified on Sourcify, and a test file with real calldata samples must be written. Its path expressions are structurally valid but unverified against a real wallet, and the whole-array form used for `openFundingAttempt` is the least-exercised part. Accepted because none of it affects the Hardhat Ledger path, which requests no descriptor resolution at all. See `clear-signing/README.md`. Revisit at deployment.
-
 ## 6. Out of scope
 
 *In plain terms:* what this document deliberately does not cover, so that its silence on these subjects is not mistaken for a guarantee about them.
