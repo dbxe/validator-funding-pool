@@ -64,7 +64,7 @@ import {
 /// runs. Cases that consume a pool irreversibly come last.
 ///
 /// The `:ledger` entries are the same scripts against a network that needs a device on the
-/// USB bus, so nothing here executes them; `COMMANDS.md`, "Setup", lists that among the
+/// USB bus, so nothing here executes them; `COMMANDS.md`, "For maintainers", lists that among the
 /// paths outside this harness.
 ///
 /// Two mainnet system contracts are installed at their real mainnet addresses with their
