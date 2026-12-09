@@ -109,11 +109,11 @@ It writes the deployment record (`deployments/latest.json` unless `DEPLOYMENT_FI
 
 Then give every participant the pool address and the deployment record file. They put the file at `deployments/latest.json` (or point `DEPLOYMENT_FILE` at it) and set `EXPECTED_POOL` to the address, which they should also confirm with you by a separate channel.
 
-The commands compile before they run and check the pool against that build, using the default build profile unless you add `-- --build-profile production`. Use the same profile on every later command as on `deploy`; the match line names the profile.
+The commands compile before they run and check the pool against that build, using the default build profile unless you add `-- --build-profile production`. Every later command, by everyone, must use the profile `deploy` used, so tell participants which; the match line names the profile.
 
 ### 2. Make the deposit data (operator)
 
-With your validator key tool, generate a **new** key and two deposits for it, both with the pool's address as the withdrawal address (`0x01` credentials), on mainnet: run it once for `1000000000` Gwei (1 ETH) and once, with the same key, for `31000000000` Gwei (31 ETH). Merge the two entries into one file in the standard `deposit_data-*.json` format, by default `deposit-data.json` (git ignores it). The file is public by design: give it to every participant. Keep the key's mnemonic and keystores private.
+With your validator key tool, generate a **new** key and two deposits for it, both with the pool's address as the withdrawal address (`0x01` credentials), on mainnet: run it once for `1000000000` Gwei (1 ETH) and once, with the same key, for `31000000000` Gwei (31 ETH). The tool must support partial deposits to an execution-address (`0x01`) credential. Merge the two entries into one file in the standard `deposit_data-*.json` format, by default `deposit-data.json` (git ignores it). The file is public by design: give it to every participant. Keep the key's mnemonic and keystores private.
 
 ### 3. Commit the validator and predeposit 1 ETH (operator)
 
@@ -131,7 +131,7 @@ Do not open funding until a **finalized** beacon state shows the validator with 
 curl -s "$BEACON_NODE_URL/eth/v1/beacon/states/finalized/validators/0x<pubkey>"
 ```
 
-Read `data.validator.withdrawal_credentials`: it must equal the credentials `deploy` printed. `data.status` is normally `pending_initialized` or `pending_queued` at this stage. A "not found" (HTTP 404) answer means the beacon chain has not processed the deposit yet; keep waiting. `fund` and `top-up` refuse until this is true.
+Read `data.validator.withdrawal_credentials`: it must equal the credentials `deploy` printed. `data.status` is normally `pending_initialized` or `pending_queued` at this stage. A "not found" (HTTP 404) answer means the beacon chain has not processed the deposit yet, or this node does not have that state; check the node is synced before you keep waiting. `fund` and `top-up` refuse until this is true.
 
 ### 5. Open a funding attempt (operator)
 
@@ -181,7 +181,7 @@ Possible once exactly 31 ETH is funded and before the deadline. It makes the sam
 ### 8. Claim and exit
 
 - **Claim:** `npm run claim:ledger` pays your share of what has arrived. It sends nothing when there is nothing to claim.
-- **Rewards from proposals (optional, group decision):** first confirm with the relays and builders the validator uses that they pay a contract fee recipient. After the top-up, `npm run deploy-forwarder:ledger` deploys the forwarder, checks its code against this repository's build, and records it. Then set the validator client's `fee_recipient` to the printed address (never before the top-up). After the first proposal, check on a block explorer that the block's fees were paid to the forwarder; `status` shows its pending balance. Anyone can then run `npm run sweep:ledger` to move that balance into the pool; `sweep` refuses a forwarder whose code is not this repository's build. Set `EXPECTED_FORWARDER` to pin the recorded address. To replace the forwarder, unset it, deploy again, and change `fee_recipient` too.
+- **Rewards from proposals (optional, group decision):** first confirm with the relays and builders the validator uses that they pay a contract fee recipient. After the top-up, `npm run deploy-forwarder:ledger` deploys the forwarder, checks its code against this repository's build, and records it. Then set the validator client's `fee_recipient` to the printed address (never before the top-up). After the first proposal, check on a block explorer that the block's fees were paid to the forwarder; `status` shows its pending balance. Anyone can then run `npm run sweep:ledger` (the forwarder's `sweep`) to move that balance into the pool; `sweep` refuses a forwarder whose code is not this repository's build. Set `EXPECTED_FORWARDER` to pin the recorded address. To replace the forwarder, unset it, deploy again, and change `fee_recipient` too.
 - **Exit:**
 
   ```bash
@@ -196,7 +196,7 @@ Possible once exactly 31 ETH is funded and before the deadline. It makes the sam
   curl -s "$BEACON_NODE_URL/eth/v1/beacon/states/head/validators/0x<pubkey>"
   ```
 
-  `data.validator.exit_epoch` changes from `18446744073709551615` once consensus accepts the request. Requests are processed in order, at most 16 per block, so this usually takes minutes but a busy queue delays it. If it has still not changed after an hour, and `request-exit` again quotes a low fee (the queue is not busy), the request was dropped and the fee is spent; fix the cause and request again. The other route is the operator's own exit message, signed by the validator key with the validator client's tools and sent to a beacon node; it costs no fee. Either way, the ETH then takes days to arrive (timeline in [`README.md`](README.md)). Claim once `status` shows it claimable.
+  `data.validator.exit_epoch` shows an epoch other than `18446744073709551615` once consensus has accepted the request. A request that consensus drops never changes it, and nothing on the execution layer tells the two apart: the transaction succeeds and the fee is spent either way. The other route is the operator's own exit message, signed by the validator key with the validator client's tools and sent to a beacon node; it costs no fee. Either way, the ETH then takes days to arrive (timeline in [`README.md`](README.md)). Claim once `status` shows it claimable.
 
 ### If the deadline passes
 
@@ -205,7 +205,7 @@ npm run close-expired-funding-attempt:ledger   # anyone, after the deadline
 npm run refund:ledger                          # each person with a refund
 ```
 
-Closing turns everything sent in the attempt into refunds (not the operator's 1 ETH predeposit, which stays with the validator). Refunds can be withdrawn at any time, now or later, and are not carried into the next attempt: to take part again, fund again. The operator can then open a new attempt (step 5). `status` lists refunds only for people in the current attempt; pass `REFUND_PARTICIPANTS=0x...,0x...` to see others.
+Closing turns everything sent in the attempt into refunds (not the operator's 1 ETH predeposit, which stays with the validator). Refunds can be withdrawn at any time, now or later, and are not carried into the next attempt: to take part again, fund again. The new attempt repeats steps 5 to 7 (open, fund, top-up) under a new attempt number, which participants pin afresh; steps 1 to 4 are not repeated. `status` lists refunds only for people in the current attempt; pass `REFUND_PARTICIPANTS=0x...,0x...` to see others.
 
 ## When something fails
 
@@ -246,7 +246,7 @@ Never re-run `fund` while its first transaction may be pending: both could land,
 | `status` prints a forwarder warning | The recorded forwarder failed its check | `refund`, `claim` and `request-exit` do not read the forwarder. Do not point `fee_recipient` at it until resolved. If the warning is about `EXPECTED_FORWARDER`, that pin stops every other command: correct or unset it. |
 | A system-contract code hash does not match | The endpoint or deployment record is wrong, or a fork replaced the exit-request contract | Check `RPC_URL` and `DEPLOYMENT_FILE`. If a fork is the cause, the pins must be updated (see "For maintainers"). |
 
-**When the commands cannot run at all,** the contract still can. Call it directly from any wallet or block-explorer interface that can call the verified pool: `refund()`, `claim()`, `closeExpiredFundingAttempt()`, or `requestExit(maxFee)` with both `maxFee` and the value at least `currentExitRequestFee()` (the unused value is sent back to the caller). Nothing checks the beacon chain for you then.
+**When the commands cannot run at all,** the contract still can. Call it directly from any wallet or block-explorer interface that can call the verified pool: `refund()`, `claim()`, `refundTo(address)` / `claimTo(address)` from the same account when it cannot receive ETH, `closeExpiredFundingAttempt()`, or `requestExit(maxFee)` with both `maxFee` and the value at least `currentExitRequestFee()` (the unused value is sent back to the caller). Nothing checks the beacon chain for you then.
 
 ## Reconciling with the chain
 
@@ -285,6 +285,6 @@ Events are not the whole ledger; entitlements come from the balance. ETH can arr
 
 ## For maintainers
 
-**Tests.** Run `npm test` and `npm run test:e2e` before changing anything in `scripts/`; `npm run test:prod` runs the unit suite with the optimized build. `test:e2e` takes a minute or two and runs every command (the non-`:ledger` form) as a real process against a local chain and a mock beacon node. It cannot cover a real Ledger, a real mempool race, or a forwarder receiving rewards from a live validator. Use `npm install` only when updating a dependency is the change you mean to make, and commit the new lockfile with it.
+**Tests.** If you change anything in `scripts/`, run `npm test` and `npm run test:e2e` first; `npm run test:prod` runs the unit suite with the optimized build. `test:e2e` takes a minute or two and runs every command (the non-`:ledger` form) as a real process against a local chain and a mock beacon node. It does not cover a real Ledger, a real mempool race, or a forwarder receiving rewards from a live validator. To update a dependency, use `npm install` and commit the new lockfile with the change.
 
-**After a fork changes a system contract.** Do not copy whatever the chain now reports into the pins. Re-derive the new code from the go-ethereum release that ships the fork (the allocation in `cmd/devp2p/internal/ethtest/testdata/genesis.json`), hash it locally, and confirm the live chain agrees. Then update `CANONICAL_SYSTEM_CONTRACTS` in `scripts/lib/common.ts`, `withdrawalRequestPredeployCodeHash` in the deployment record, `runtimeBytecode`, `expectedRuntimeCodeHash` and `expectedRuntimeByteLength` in `test-e2e/fixtures/withdrawal-request-predeploy.json`, and the matching value in `test-e2e/local-chain.ts`. `npm test` fails if the constants disagree; `npm run test:e2e` fails if the fixture's code does not match its hash.
+**After a fork changes a system contract.** Re-derive the new code rather than copying what the chain now reports: take it from the go-ethereum release that ships the fork (the allocation in `cmd/devp2p/internal/ethtest/testdata/genesis.json`), hash it locally, and confirm the live chain agrees. Then update `CANONICAL_SYSTEM_CONTRACTS` in `scripts/lib/common.ts`, `withdrawalRequestPredeployCodeHash` in the deployment record, `runtimeBytecode`, `expectedRuntimeCodeHash` and `expectedRuntimeByteLength` in `test-e2e/fixtures/withdrawal-request-predeploy.json`, and the matching value in `test-e2e/local-chain.ts`. `npm test` fails if the constants disagree; `npm run test:e2e` fails if the fixture's code does not match its hash.
