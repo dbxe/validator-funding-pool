@@ -1,6 +1,6 @@
 # Validator Funding Pool
 
-A contract that lets a few people who know each other fund one 32 ETH Ethereum validator together. One of them, the **operator**, runs the validator and puts in the first 1 ETH; the group, the operator included, then funds the remaining 31 ETH in agreed shares. Every consensus withdrawal the validator makes, including its stake after it exits, comes back to the contract and is split by each person's share.
+A contract that lets a few people who know each other fund one 32 ETH Ethereum validator together. One of them, the **operator**, runs the validator and puts in the first 1 ETH; the group, the operator included, then funds the remaining 31 ETH in agreed shares. Once the validator is fully funded, every consensus withdrawal it makes, including its stake after it exits, comes back to the contract and is split by each person's share.
 
 There are no tokens: your share is a number in the contract, tied to your address, and it cannot be transferred. A person with a share after the top-up (step 7 below) is called **credited**.
 
@@ -16,7 +16,7 @@ Ethereum plans to move validators from BLS to post-quantum signatures, and this 
 - **Draft only** (EIP-8530, no date): at a later "switch" fork, validators that have not registered are exited; an unslashed one can wait about 73 days to become withdrawable. From that fork on, the pool's exit requests would be charged a fee but ignored, so funders lose their own way to exit, and a BLS deposit would no longer activate a validator. The draft does not cut balances for failing to register.
 - **Also draft** (EIP-8450): the operator's existing BLS key could register the validator instead; the switch draft does not accept that registration. Which route, if any, is adopted is not decided.
 
-**What this means if you fund today:** nothing changes until a switch fork, which has no date. If the switch is adopted as drafted, the validator would be exited at that fork. Once it is withdrawable (about 73 days later if unslashed), the beacon chain's withdrawal sweep pays its balance to the pool, and if the pool was topped up, funders claim as usual. Do not run a funding attempt close to an announced switch: a top-up landing after it would not activate the validator, and the draft does not settle how that ETH would come back. Sources: [Heze registration rule](https://github.com/ethereum/consensus-specs/blob/bfc0d92d6f4e025a8c0e46269cee16bdf3ddd977/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request), [EIP-8530](https://eips.ethereum.org/EIPS/eip-8530), [EIP-8450](https://eips.ethereum.org/EIPS/eip-8450).
+**What this means if you fund today:** nothing changes until a switch fork, which has no date. If the switch is adopted as drafted, the validator would be exited at that fork. Once it is withdrawable (up to about 73 days later if unslashed), the beacon chain's withdrawal sweep pays its balance to the pool, and if the pool was topped up, funders claim as usual. Do not run a funding attempt close to an announced switch: a top-up landing after it would not activate the validator, and the draft does not settle how that ETH would come back. Sources: [Heze registration rule](https://github.com/ethereum/consensus-specs/blob/bfc0d92d6f4e025a8c0e46269cee16bdf3ddd977/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request), [EIP-8530](https://eips.ethereum.org/EIPS/eip-8530), [EIP-8450](https://eips.ethereum.org/EIPS/eip-8450).
 
 ## How it works
 
@@ -31,7 +31,7 @@ Ethereum plans to move validators from BLS to post-quantum signatures, and this 
 
 If the deadline passes before the top-up, anyone can close the attempt. Whatever each person sent becomes a refund they can withdraw at any time. The operator can then open a new attempt, with the same or different people. Refunds are never rolled into the next attempt.
 
-**To fund**, you run the `fund` command from this repository with your own wallet ([`COMMANDS.md`](COMMANDS.md), "6. Fund"). It checks everything listed under "Before you fund", shows you the attempt, sends your ETH, and confirms from the pool's own `ParticipantFunded` event that your funding was recorded for exactly what you sent. `npm run status` shows your funded amount at any time, and after the top-up shows `State: ToppedUp` and your fixed share as `credited`.
+**To fund**, you run the `fund` command from this repository with your own wallet ([`COMMANDS.md`](COMMANDS.md), "6. Fund"). It runs the checks a command can make (not the Sourcify lookup or your agreement with the other participants), shows you the attempt and the participant list, sends your ETH, and confirms from the pool's own `ParticipantFunded` event that your funding was recorded for exactly what you sent. `npm run status` shows your funded amount while the attempt is open, and after the top-up shows `State: ToppedUp` and your fixed share as `credited`.
 
 ## What you trust the operator with
 
