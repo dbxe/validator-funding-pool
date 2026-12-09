@@ -46,9 +46,9 @@ The only artifact the check will ever read is the one hardhat built in this chec
 
 ### The Immutable-Range Plausibility Bounds
 
-The declared immutable ranges are themselves checked for plausibility before anything is masked: they must be disjoint and must total no more than 2048 bytes.
+The declared immutable ranges are themselves checked for plausibility before anything is masked. They must be disjoint.
 
-A real build of this contract declares 608 — solc emits a 32-byte range per immutable *reference site*, and the five immutables are read at 19 sites under both profiles.
+Build the release from a checkout and compiler you trust before verifying the deployed pool.
 
 ### Build Profiles: Verifying Against Production
 

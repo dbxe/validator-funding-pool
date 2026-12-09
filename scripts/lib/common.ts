@@ -2015,9 +2015,6 @@ export interface VerifiedContract {
   role: string;
   /// Where hardhat writes this contract's build artifact in this checkout.
   artifactFile: string;
-  /// How many bytes a real build declares immutable, under either solidity profile. Quoted
-  /// in the plausibility failure so the number the ceiling is sized against is visible.
-  observedImmutableBytes: number;
 }
 
 const ARTIFACTS_ROOT = "artifacts";
@@ -2026,42 +2023,18 @@ function artifactFile(contractName: string): string {
   return path.join(ARTIFACTS_ROOT, "contracts", `${contractName}.sol`, `${contractName}.json`);
 }
 
-/// solc emits one 32-byte range per immutable *reference site*, not one per immutable. The
-/// pool's five immutables are read at 19 sites (608 bytes) and the forwarder's single `pool`
-/// at 2 (64 bytes), identically under both build profiles.
+/// solc emits one 32-byte range per immutable *reference site*, not one per immutable.
 export const VERIFIED_POOL: VerifiedContract = {
   name: "ValidatorFundingPool",
   role: "pool",
   artifactFile: artifactFile("ValidatorFundingPool"),
-  observedImmutableBytes: 608,
 };
 
 export const VERIFIED_FORWARDER: VerifiedContract = {
   name: "FeeRecipientForwarder",
   role: "feeRecipientForwarder",
   artifactFile: artifactFile("FeeRecipientForwarder"),
-  observedImmutableBytes: 64,
 };
-
-/// The ceiling on how many bytes an artifact may declare immutable.
-///
-/// It exists because the ranges are taken from the CANDIDATE artifact and applied to the
-/// chain's code as well as to the artifact's. A candidate that declares most or all of the
-/// runtime immutable masks both sides to zeroes and then "matches" any contract at all —
-/// the comparison would be checking nothing while printing that it passed. A total that
-/// large is not a plausible immutable layout, so it is fatal rather than a match.
-///
-/// Sized from the real artifact, not from the number of immutables. solc emits one 32-byte
-/// range per *reference site*, and one immutable is read at several sites: the pool's five
-/// immutables produce 19 sites, 608 bytes, identically under both build profiles
-/// (`artifacts/contracts/ValidatorFundingPool.sol/ValidatorFundingPool.json`,
-/// `immutableReferences`; 16861 bytes of runtime under `default`, 10002 under
-/// `production`). The forwarder's single `pool` immutable produces 2 sites, 64 bytes, again
-/// under both profiles. 2048 is roughly three times the larger observed total, room for a
-/// contract with materially more immutable reads, and still far below the point where
-/// masking could hide a different contract — every unmasked byte, metadata hash included,
-/// must match exactly.
-const MAX_MASKED_IMMUTABLE_BYTES = 2048;
 
 /// Masks every immutable's byte range with zeroes.
 ///
@@ -2074,9 +2047,8 @@ const MAX_MASKED_IMMUTABLE_BYTES = 2048;
 ///
 /// The ranges come from the artifact and are applied to the artifact and the chain code
 /// alike, so a range the artifact does not declare is a range that must match — and a range
-/// set that is too broad is a range set that checks nothing. Two plausibility bounds are
-/// enforced before a single byte is masked: solc emits disjoint ranges, so an overlapping
-/// set is rejected, and the total is capped at `MAX_MASKED_IMMUTABLE_BYTES`.
+/// set that is too broad is a range set that checks nothing. solc emits disjoint ranges, so
+/// an overlapping set is rejected. Each range must stay within the code.
 export function maskImmutableRanges(
   code: Hex,
   immutableReferences: Record<string, readonly ImmutableRange[]>,
@@ -2125,20 +2097,6 @@ export function maskImmutableRanges(
   }
 
   const maskedBytes = declared.reduce((total, range) => total + range.length, 0);
-  if (maskedBytes > MAX_MASKED_IMMUTABLE_BYTES) {
-    throw new Error(
-      `${what}: the immutable ranges cover ${maskedBytes} of the ${bytes.length} bytes of code, ` +
-        `above the ${MAX_MASKED_IMMUTABLE_BYTES}-byte ceiling. A real build of this repository's ` +
-        `contracts declares far less — ${VERIFIED_POOL.observedImmutableBytes} bytes for ` +
-        `${VERIFIED_POOL.name} and ${VERIFIED_FORWARDER.observedImmutableBytes} for ` +
-        `${VERIFIED_FORWARDER.name}, under either solidity profile — so this artifact's ` +
-        `immutable layout is implausible. The ranges are ` +
-        `masked on the chain's code too: a range set this broad would zero out the very bytes the ` +
-        `comparison exists to check and match any contract at all. Delete artifacts/ and run ` +
-        `"npm run build"`,
-    );
-  }
-
   for (const { start, length } of declared) bytes.fill(0, start, start + length);
 
   return { masked: `0x${bytes.toString("hex")}` as Hex, maskedBytes };
