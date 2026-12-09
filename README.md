@@ -1,228 +1,123 @@
 # Validator Funding Pool
 
-Minimal `0x01` withdrawal-credential funding pool for known participants funding one Ethereum validator.
+A contract that lets a few people who know each other fund one 32 ETH Ethereum validator together. One of them, the **operator**, runs the validator and puts in the first 1 ETH. The others fund the remaining 31 ETH. Every wei that later comes back to the contract is split by each person's share.
 
-The contract is a non-tokenized agreement between known funders. It mints no ERC-20, ERC-721, ERC-1155, vault share, receipt token, or transferable claim. Economic rights are internal accounting only.
+There are no tokens: your share is a number in the contract, tied to your address, and it cannot be transferred.
 
-[`SECURITY.md`](SECURITY.md) is the security model: system and trust model, the table of enforced invariants and where each one is enforced, operational assumptions, and the residual-risk ledger. Read it before putting capital in.
+**Not audited.** Neither contract in this repository has been audited by an independent security firm. The author reviewed it over many rounds of adversarial review with AI models of different families. That found real problems, but it is not an audit. Read the code, or have someone you trust read it, before you put ETH in.
 
-## What This Is
+This file is for someone deciding whether to fund. [`COMMANDS.md`](COMMANDS.md) is for running the commands.
 
-- One validator pubkey.
-- Pool-owned `0x01` withdrawal credentials: `0x01 || 11 zero bytes || address(pool)`.
-- Operator-funded `1 ETH` protocol-minimum predeposit.
-- Participant-funded `31 ETH` top-up after off-chain beacon verification.
-- Fixed allocation per funding attempt.
-- Pro-rata distribution of ETH that reaches the pool after top-up.
-- Retryable EIP-7002 full-exit request attempts by the operator or final credited participants.
+## Post-quantum notice
 
-## What This Is Not
+Ethereum plans to move validators from BLS to post-quantum signatures, and this contract cannot take part: it has no function that can register a new key for its validator. **Specified** (consensus rules merged for the Heze fork on 2026-12-08): a validator with `0x01` credentials can register only through a request sent from its withdrawal address, which for this validator is the pool. **Proposed only** (draft EIP-8530): at a later switch fork, unregistered validators are exited and can wait about 73 days to become withdrawable; after it, the pool's exit request would be charged a fee but ignored, removing the funders' own way to exit, and new BLS deposits would no longer create active validators. The draft delays the ETH rather than cutting the balance: it still reaches the pool and is claimable as below. Neither fork has a mainnet date and the rules are not final; another draft, EIP-8450, would let the operator's BLS key register the validator instead. Sources: [Heze registration rule](https://github.com/ethereum/consensus-specs/blob/bfc0d92d6f4e025a8c0e46269cee16bdf3ddd977/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request), [EIP-8530](https://eips.ethereum.org/EIPS/eip-8530), [EIP-8450](https://eips.ethereum.org/EIPS/eip-8450).
 
-- Not a liquid staking protocol.
-- Not a public deposit pool.
-- Not a transferable claim, vault, receipt, or share system.
-- Not an on-chain validator governance system.
-- Not an operator replacement mechanism.
-- Not an admin-rescue contract.
-- Not a way to make EL priority fees / MEV trustless.
-- Not an on-chain BLS proof-of-possession, deposit-log, or beacon-state verifier.
+## How it works
 
-The pool intentionally exposes no arbitrary external-call, delegatecall, upgrade, owner rescue, consolidation-request, or `0x01 -> 0x02` credential-switch path.
+1. **The operator deploys the pool.** The pool's withdrawal credentials are fixed at deployment to `0x01`, eleven zero bytes, then the pool's own address. Every ETH the validator ever pays out goes there.
+2. **The operator commits the validator and deposits 1 ETH** (the predeposit). This records the validator's key, and its 1 ETH and 31 ETH deposit messages, in the pool, and sends the 1 ETH to Ethereum's deposit contract. When the beacon chain processes it, the validator exists with the pool's withdrawal credentials, and from then on no later deposit can change them.
+3. **Nobody else funds until the beacon chain shows that.** On mainnet the wait depends on the deposit queue and can be days or weeks. The funding commands check it for you at a finalized state.
+4. **The operator opens a funding attempt.** It is a fixed list of addresses with a final share (target) for each. The targets add up to exactly 32 ETH and include the operator with at least 1 ETH; the operator's 1 ETH predeposit counts toward the operator's target. The attempt gets a deadline: the funding window chosen when the pool was deployed, which no one can change afterwards.
+5. **Each person sends up to their own target** before the deadline. The contract refuses anyone not on the list and any amount above what that person still owes.
+6. **The operator submits the 31 ETH top-up** once exactly 31 ETH is in and the deadline has not passed. At that moment every listed person's share becomes their target, permanently.
+7. **From then on, everything that reaches the pool is split by share.** Validator rewards above 32 ETH arrive automatically through the beacon chain's withdrawal sweep, which reaches each validator every week or so; the 32 ETH comes back when the validator exits. Each person claims their part whenever they like.
 
-## Lifecycle
+If the deadline passes before the top-up, anyone can close the attempt. Whatever each person sent becomes a refund they can withdraw at any time. The operator can then open a new attempt, with the same or different people. Refunds are never rolled into the next attempt.
 
-1. Deploy the pool with the operator and system contract addresses.
-2. Read the pool address and its withdrawal credentials.
-3. Generate two deposit-data entries for the same validator pubkey and the pool's withdrawal credentials:
-   - `1000000000` Gwei predeposit;
-   - `31000000000` Gwei top-up.
-4. The operator calls `commitAndPredeposit()` with the deposit data and sends exactly `1 ETH`.
-5. Participants wait until beacon state shows the validator pubkey exists with the pool's withdrawal credentials.
-6. The operator opens a fixed funding attempt whose economic targets sum to `32 ETH` and include the operator with at least `1 ETH`.
-7. Participants fund their caps in the current attempt. The operator's cap is its target minus the credited `1 ETH` predeposit.
-8. The operator calls `topUpValidator()` once exactly `31 ETH` is actively funded, and before the deadline.
-9. After top-up, any ETH balance in the pool, excluding outstanding failed-attempt refunds, is claimable pro rata by final economic weight.
-
-If a funding attempt expires before top-up, anyone can close it. Active contributions become passive refund claims. The operator may open a new funding attempt without waiting for those refunds to be withdrawn. Refund claims are never rolled into later attempts automatically.
-
-The accounting rules behind steps 7 to 9 — cumulative entitlement, rounding dust, refund liabilities, and what counts as pool proceeds — are in [`ACCOUNTING.md`](ACCOUNTING.md).
-
-## Trust Boundaries
-
-This section states the operator-facing boundaries. [`SECURITY.md`](SECURITY.md) covers every party — operator, participants, third parties, the two endpoints, and the script host — and maps each enforced invariant to the function that enforces it.
+## What you trust the operator with
 
 The operator is trusted to:
 
-- generate fresh validator key material;
-- provide valid predeposit and top-up deposit data;
-- pay the `1 ETH` predeposit before participants fund;
-- open funding attempts with the agreed participants and weights;
-- call `topUpValidator()` after exact funding;
-- run the validator correctly and avoid slashable behavior;
-- configure EL priority fee / MEV recipients as agreed off-chain.
+- generate a fresh validator key that has never been used, and give valid deposit data;
+- open the attempt with the people and shares you agreed;
+- submit the top-up;
+- run the validator well and never get it slashed;
+- point the validator's execution-layer rewards (priority fees and MEV) where the group agreed. By default the operator keeps them as payment for running the hardware.
 
-The predeposit flow mitigates the main first-deposit credential-capture risk by making participant funding conditional on beacon state showing the validator pubkey already bound to the pool. A malicious operator can still slash, abandon, or misoperate the validator after top-up. This contract is trust-minimized, not trustless.
+What the operator can do to you:
 
-The contract only enforces custody and pro-rata distribution of ETH that reaches the pool. Consensus withdrawals and exited principal reach the pool because the withdrawal credentials point to the pool. EL priority fees and MEV follow the operator-controlled `fee_recipient`, never the withdrawal credentials, and remain outside anything this contract can enforce. The default expectation is that the operator keeps those rewards as hardware incentive.
+- **Not top up.** Your funding then sits idle until the deadline, after which you take a refund. Funding windows should be short for this reason.
+- **Run the validator badly.** Downtime, penalties and slashing reduce what comes back, and that loss is shared by share. The operator can also gain things that never enter the pool, such as a bribe or diverted MEV.
+- **Exit the validator early.** The operator, and any other credited person, can request an exit at any time; see "What can still go wrong".
+- **Keep the execution-layer rewards.** The contract cannot see or enforce where they go.
 
-Do not configure the pool itself as `fee_recipient`. Its `receive()` is state-dependent and rejects ordinary transfers before funding or top-up, which is the wrong property for a set-and-forget validator-client destination. It is also a heavier recipient than a baseline ETH transfer. If the group explicitly decides to pool EL rewards, use the optional `FeeRecipientForwarder` sidecar described below.
+What the operator cannot do:
 
-### Optional EL Rewards Forwarder
+- change where the validator's ETH goes. The withdrawal credentials are fixed in the contract and on the beacon chain;
+- move your funding, refund or share to anyone else, or change your share after the top-up;
+- stop you from withdrawing a refund, claiming, or requesting an exit. None of those needs the operator.
 
-`FeeRecipientForwarder` is a fixed-destination sidecar for groups that choose to distribute EL priority fees and MEV through the pool. Its `receive()` is empty and unconditional, so a builder payment transaction does not depend on pool lifecycle state and stays near baseline transfer gas. Its immutable `pool` is validated at construction against the full pool-owned withdrawal credentials. There is no owner, pause, upgrade, rescue, arbitrary call, or alternate recipient.
+**Recommendation:** agree an operator target of at least 16 ETH, half the validator. Losses inside the pool are shared by share, so the operator then bears at least half of any loss they cause. It does not limit what they could gain outside the pool. The contract only requires the operator's 1 ETH.
 
-Deploy it against the pool recorded in the deployment file with `npm run deploy-forwarder`. Point the validator client's `fee_recipient` at the recorded forwarder address only after the pool is topped up, never before: the forwarder always accepts ETH, but `sweep()` cannot deliver it while the pool still rejects ordinary transfers, and there is no rescue path if the pool never reaches `ToppedUp`.
+## What the contract promises
 
-Anyone can run `npm run sweep`. It moves the forwarder's entire balance to the immutable pool, where the ETH becomes pool proceeds distributed pro rata by final credited weight. A zero-balance sweep reverts, and a sweep rejected by the pool remains permissionlessly retryable.
+Each promise is enforced by the contract itself, so it holds even if someone bypasses the commands, and a test in `test/ValidatorFundingPool.ts` demonstrates it.
 
-Pooling EL rewards changes the group's economics and must be an explicit group decision. The sidecar makes pooling possible and verifiable when it is configured, but it does not make MEV trustless or enforce the configuration. The operator still controls `fee_recipient` and can change or unset it at any time. The operator is also responsible for confirming contract-recipient behavior with the actual relay and builder set.
+- **Custody.** The withdrawal credentials are `0x01`, eleven zero bytes, the pool's address, set once at deployment, and both deposits carry them. The contract has no upgrade, owner, rescue or arbitrary-call function. ETH leaves it only as the two deposits, a refund, a claim, or an exit-request fee paid with the caller's own ETH. *Tests: "deploys uninitialized with pool-owned 0x01 credentials and no funding attempt", "operator commits validator data and submits exactly 1 ETH predeposit", "funds only current fixed allocations and tops up exactly 31 ETH".*
+- **Credit.** Only listed people can fund, never above their target. At the top-up each person's share becomes exactly their target in that attempt, and the targets total exactly 32 ETH. *Test: "funds only current fixed allocations and tops up exactly 31 ETH".*
+- **Refund reserves.** ETH from an expired attempt is set aside as refunds. It is never counted as proceeds, it is not rolled into a later attempt, and the top-up is refused unless the pool still holds it. Each person withdraws their own refund, at any time, in any state. *Tests: "closes expired attempts into passive refunds and opens a fresh attempt without rollover", "excludes failed-attempt refunds from topped-up proceeds".*
+- **Your own exit.** After the top-up, any credited person can send a full-exit request for the validator without the operator, as often as needed. The promise covers the execution layer only: the request reaches Ethereum's exit-request contract from the pool's address. Whether the beacon chain acts on it is decided by consensus rules. A request that does not meet them is dropped silently, the fee is still spent, and the contract still records it as an attempt. The only proof of an exit is the validator's `exit_epoch` on a beacon node. *Test: "allows retryable exit requests from the operator and final credited participants only".*
+- **Actual payout.** `claim` sends you your share of everything the pool has received since the top-up, minus what you already claimed. When you claim does not change how much you get in total. *Tests: "treats post-top-up ETH as pro-rata proceeds with order-independent claims", "uses later proceeds to unlock rounding dust".*
 
-The deployment, runtime-code, and sweep-reconciliation checks the forwarder commands run are described in [`COMMANDS.md`](COMMANDS.md).
+Your total entitlement is your share of `pool balance + everything already claimed − outstanding refunds`. Integer division can leave a few wei unclaimed; later proceeds release it.
 
-## Trust And Incentives
+## Getting your money back
 
-The operator bears the first loss of coordination failure. Before participants can fund, the operator must commit validator data and send the protocol-minimum `1 ETH` predeposit. That ETH is not refundable from this contract. If the group never completes the `31 ETH` top-up, the operator's predeposit remains at risk unless the validator is later fully funded, activated, and exited.
-
-That upfront cost is what locks in the cross-layer safety property participants care about. Participants wait for beacon state to show the committed pubkey with the pool's `0x01` withdrawal credentials before funding. Ethereum consensus stores the withdrawal credentials when a validator is created, and later deposits for the same pubkey increase the validator balance rather than replacing those credentials. The relevant spec points are the [`0x01` withdrawal credential shape](https://github.com/ethereum/consensus-specs/blob/5fa6edcca8ab4cf548653e6680b17b9d3e04d225/specs/phase0/validator.md#eth1_address_withdrawal_prefix), validator creation [storing `withdrawal_credentials`](https://github.com/ethereum/consensus-specs/blob/5fa6edcca8ab4cf548653e6680b17b9d3e04d225/specs/electra/beacon-chain.md#modified-get_validator_from_deposit), and existing-pubkey deposit handling that only [increases balance](https://github.com/ethereum/consensus-specs/blob/5fa6edcca8ab4cf548653e6680b17b9d3e04d225/specs/electra/beacon-chain.md#new-apply_pending_deposit).
-
-Participants have no capital at risk until they fund after that verification. Once they fund, they are incentivized to complete the attempt promptly so dormant ETH starts earning consensus rewards. Only the operator can submit the top-up, so funding windows should be intentionally short. If an attempt expires before top-up, active funding becomes refundable and the operator can reopen funding with a different participant set.
-
-Poor validator operation is still an operator trust boundary. The intended incentive alignment depends on the configured operator target: the contract enforces only that the operator has at least the `1 ETH` predeposit credited as economic weight. Groups that rely on operator self-exposure should configure a larger operator target. Downtime, slashing, or deliberate misoperation then harms the operator's own claim as well as everyone else's. This reduces but does not remove operator trust.
-
-As a general recommendation, an operator target of at least `16 ETH` — a majority of the `32 ETH` validator — makes one piece of arithmetic unambiguous: every loss the pool takes to a penalty, a slashing, or missed rewards is shared pro rata by credited weight, so at half or more of the weight the operator bears **at least half of any loss that lands in the pool**. That is the whole of the provable claim, and it is worth not overstating: it does not say the operator cannot come out ahead by operating badly. Gains that never enter the pool are not bounded by pool weight at all — a bribe, or MEV diverted away from the configured `fee_recipient`, both of which are described above as things the operator controls and this contract cannot reach. The threshold bounds the operator's share of in-pool losses; it does not bound their outside options. Below that threshold even the in-pool half of the argument fails, and the operator can be the party with the least to lose from their own misoperation. It is a coordination choice, not an enforced one: nothing in the contract requires it beyond the `1 ETH` floor, and it does not address deliberate abandonment, only makes it self-punishing.
-
-The unilateral escape hatch is EIP-7002. The operator can request exits before or after top-up because the operator bears the predeposit exposure. After top-up, final credited participants can request a full exit without operator permission. Current funding-attempt participants recover through the funding deadline and `refundTo()` if top-up does not happen; refund-only holders cannot request exits for a later validator they did not fund. Consensus processing still enforces validator-state preconditions, and it drops a request that fails one silently: the fee is spent, the transaction succeeds, and the contract's `exitRequestAttemptCount` and `exitRequested()` record only that the execution layer accepted it. The only evidence of the outcome is the validator's `exit_epoch` on the beacon API. The contract therefore records attempts and allows retries, and `request-exit`, given `BEACON_NODE_URL`, refuses before signing a validator that is slashed, already exiting, not active, or not yet `SHARD_COMMITTEE_PERIOD` (256 epochs, about 27 hours) past activation. See the consensus [`process_withdrawal_request`](https://github.com/ethereum/consensus-specs/blob/5fa6edcca8ab4cf548653e6680b17b9d3e04d225/specs/electra/beacon-chain.md#new-process_withdrawal_request) flow.
-
-An exit is not fast even when it is honoured: at least five epochs to `exit_epoch`, longer when the exit queue is full (256 ETH of exits per epoch), then another 256 epochs (about 27 hours) to `withdrawable_epoch`, then up to about nine days for the withdrawal sweep to reach the validator — and at least 8,192 epochs (about 36 days) to `withdrawable_epoch` if it was slashed. `SECURITY.md` §5, "An EIP-7002 exit request is fire-and-forget", has the arithmetic and the consensus-specs v1.6.1 functions it comes from.
-
-This is not a complete validator exit gate. The validator active key can still sign a consensus-layer voluntary exit outside this contract, and anyone with a valid pre-signed voluntary exit can submit it. A pre-signed exit never expires: since Deneb (EIP-7044) `process_voluntary_exit` verifies the signature against a domain pinned to `CAPELLA_FORK_VERSION` rather than the current fork (consensus-specs v1.6.1, `specs/deneb/beacon-chain.md` and `specs/electra/beacon-chain.md`), so an exit signed today stays valid across every later fork — whoever holds one can end the validator at any time. If the withdrawal credentials are correct, exited funds still return to the pool, but timing and opportunity cost can bypass the pool's local EIP-7002 caller restrictions.
-
-## Verify Before You Fund
-
-Do not fund until beacon state confirms that the predeposit locked the validator pubkey to the pool's withdrawal credentials. Before funding, check that:
-
-- the on-chain committed pubkey, signatures, and roots match the deposit-data file;
-- both deposit-data entries use the pool's `0x01` withdrawal credentials, one for exactly `1000000000` Gwei and the other for exactly `31000000000` Gwei;
-- both deposit data roots recompute, both BLS deposit signatures verify against the `genesis_fork_version` this repository pins for mainnet and requires the beacon node to report, and the network metadata matches the intended chain;
-- beacon state shows the committed pubkey with the pool's withdrawal credentials;
-- the pool's `withdrawalCredentials` are `0x01`, eleven zero bytes, then the pool's own address — anything else means the validator's consensus withdrawals do not pay this pool;
-- the pool's deployed runtime bytecode is the bytecode this repository builds, and the source is verified on Sourcify.
-
-The last two are the only checks that are not circular. Everything else compares an operator-supplied deployment record against the contract that record names, and those two can agree perfectly while describing a pool nobody ever looked at. The repository scripts run the credential derivation and the bytecode comparison automatically on every capital path, along with the beacon preflights. What they cannot check for you: that this checkout is the genuine repository, and that the deployed source is verified on Sourcify — confirm both independently.
-
-Deposit data is not secret — it is designed to be publishable and becomes public when submitted to the deposit contract. The operator must not share validator private keys, mnemonics, keystore passwords, remote signer credentials, or validator-client secrets.
-
-[`VERIFICATION.md`](VERIFICATION.md) is the full treatment: what each check proves, how the runtime-code comparison works, the beacon preflight in detail, and the cross-layer caveats around BLS, pubkey freshness, and direct validator deposits.
-
-## Review Status
-
-The contracts have **not** been audited by an independent security firm.
-
-What did happen: the author pressure-tested the safety model, the economic incentive alignment, and the trust boundaries over many rounds of blind, adversarial review across different AI model families, continuing until fresh reviews stopped finding new issues. That is a real process and it found real problems, but it is not an independent audit and this repository does not claim it is.
-
-The repository is deliberately over-documented and defensive so that you — and any tools you trust — can review it yourselves. See [`SECURITY.md`](SECURITY.md) "Review status" for the fuller statement.
-
-## Failure Modes
-
-| Scenario | Contract outcome |
+| What happened | What you do |
 | --- | --- |
-| Operator never predeposits | Participants cannot fund. |
-| Predeposit never appears in beacon state with pool credentials | Participants should not fund. |
-| Participant funds without beacon confirmation | The contract cannot prove the predeposit fixed pool credentials; this is an unsafe operational bypass. |
-| Third party deposits to the committed pubkey before top-up | Credentials and custody are unaffected; `fund` and `top-up` require an interactive typed confirmation of the observed balance before proceeding. |
-| Validator shows any other head-state anomaly | `fund` and `top-up` fail closed; no environment variable can waive it. |
-| Funding attempt expires before top-up | Anyone can close it; active funding becomes refundable. |
-| Participant does not withdraw refund | Operator can still open a new attempt; old refund is excluded from proceeds. |
-| Operator disappears before top-up | Participants recover active funding after deadline close/refund; operator predeposit remains at risk. |
-| Operator disappears after top-up | Final credited participants can request EIP-7002 full-exit attempts; retries are allowed. |
-| Validator exits from CL side without EIP-7002 | Returned ETH is pool proceeds, excluding outstanding refunds. |
-| Participant cannot receive ETH directly | Participant can use `claimTo` or `refundTo`. |
-| ETH is forced into the pool | It follows the forced-ETH rules in [`ACCOUNTING.md`](ACCOUNTING.md); no sender rescue exists. |
-| Forwarder receives ETH before pool top-up | Funds remain in the forwarder until a permissionless sweep succeeds; they are stranded if the pool never tops up. |
+| The predeposit never shows on the beacon chain with the pool's credentials | Do not fund. You have nothing at risk. |
+| The deadline passed without a top-up (operator absent, someone did not fund) | Anyone runs `close-expired-funding-attempt`, then you run `refund`. |
+| The validator is running | Run `claim` whenever you like to collect rewards that have arrived. |
+| The group wants to stop, or the operator has disappeared | Any credited person runs `request-exit`, checks the beacon chain for `exit_epoch`, and everyone claims once the ETH arrives. |
+| The validator exits some other way (operator's own exit message, slashing) | The ETH still arrives at the pool. Claim it. |
+| Your address cannot receive ETH | Claim or refund to another address; see the warning on redirected payouts in [`COMMANDS.md`](COMMANDS.md). |
 
-## Getting Started
+An exit takes time even when it works. A request only counts once the validator has been active for 256 epochs (about 27 hours). After that it takes at least five epochs (about 32 minutes) to the exit epoch, longer when the exit queue is full. Then another 256 epochs (about 27 hours) until the validator is withdrawable, then up to about nine days for the withdrawal sweep to reach it. A slashed validator waits at least 8,192 epochs, about 36 days.
 
-Install dependencies and run the local checks:
+**Example, equal shares.** Two people fund 16 ETH each, the operator included. Over a year, consensus rewards of 1 ETH arrive. Each claims 0.5 ETH, whenever they like. Later the validator exits and 32 ETH arrives. Each claims 16 ETH. Had one of them claimed nothing until the end, they would claim 16.5 ETH then.
 
-```bash
-npm ci
-npm run build
-npm test
-```
+**Example, a late transfer.** A person with a 12 ETH share sends 1 ETH to the pool by mistake after the top-up. The pool takes it as proceeds: they can claim back 0.375 ETH (12/32), and the other 0.625 ETH goes to everyone else. If the sender has no share in the attempt that topped up, for example because their transfer sat unmined while their attempt expired and a new attempt without them topped up, they get nothing back. The `fund` command checks the pool's state immediately before signing, and reports it loudly if it happens anyway. Sending through `fund()` instead of a plain transfer avoids it entirely: `fund()` is refused after the top-up and the ETH stays with you.
 
-`npm ci`, not `npm install`: it installs exactly the tree `package-lock.json` names, where `npm install` is free to resolve a newer version and rewrite the lockfile underneath you. What runs the capital paths should be the exact dependency tree the release was tested with. [`COMMANDS.md`](COMMANDS.md) has the full rationale.
+## What can still go wrong
 
-There is also an end-to-end suite that runs each command as a real child process against a local chain and a mock beacon node: `npm run test:e2e`. [`COMMANDS.md`](COMMANDS.md) describes what it covers.
+- **The code may have bugs.** It is not audited.
+- **Operator misconduct.** Slashing, downtime and penalties reduce everyone's payout by share. Whoever holds the validator key, or an exit message signed with it, can exit the validator at any time outside this contract. Such a message never expires. The ETH still comes back to the pool.
+- **Any credited person can end the validator.** There is no vote, threshold or delay. One exit request, for a small fee, from the person with the smallest share exits the whole validator. Nothing is taken, but everyone loses the future rewards. Agree who is in the group, and that anyone in it can do this, before funding.
+- **Idle funding.** A listed person who never funds blocks the top-up. Everyone else's ETH then sits in the pool, earning nothing, until the deadline. The window is fixed at deployment, so check it before you fund.
+- **A late plain transfer** after the top-up is kept as proceeds; see the example above. It can happen if you send twice, if a transaction sits unmined past the deadline, or if your execution-layer endpoint reports old state.
+- **Endpoints you rely on.** The commands read an execution-layer node (`RPC_URL`) and a beacon node (`BEACON_NODE_URL`). Neither is authenticated. Their checks catch a misconfigured endpoint, not a dishonest one. A lying beacon node can make an unsafe validator look safe to fund. A lying execution node can misreport pool state, fake receipts, inflate fees, or choose the chain ID that gets signed. Neither can move ETH by itself; they can only lead you into a bad transaction. Use nodes you run or trust, over `https://` unless they are on your own machine, and have more than one person check independently.
+- **Your own computer.** A hardware wallet shows the amount and destination only for a plain-transfer `fund`. Every other command is blind-signed, so a compromised computer can make you sign something else. This matters most when a refund or claim is sent to another address: that address is not shown on the device.
+- **A stranger's large deposit.** Anyone can deposit to the validator's key. Below 31 ETH this only forces the `fund` and `top-up` commands to ask a person to type the new balance. A deposit of 31 ETH or more before the top-up makes the commands refuse the top-up permanently. Participants then take refunds after the deadline. The operator's 1 ETH is stuck, and the stranger's deposit is withdrawable only to a pool that never pays out. Deposits made directly to the validator key are never credited to anyone; once the pool is topped up they are shared as proceeds.
+- **The operator's 1 ETH** is lost if the validator is never topped up; the pool has no way to return it. The same goes for a key that already had a validator or a deposit in the queue: the predeposit may then join a validator with someone else's credentials. The beacon check before funding stops you from funding that, so the loss is only the operator's 1 ETH.
+- **ETH sent to the pool outside the commands** cannot be returned to the sender. Ordinary transfers are refused before funding opens, but ETH can be forced in. Once the pool is topped up, any ETH it received counts as proceeds.
+- **A future fork** could replace the exit-request contract. The commands then refuse to run, `refund` and `claim` included, until the pinned code hash is updated; [`COMMANDS.md`](COMMANDS.md) says how. The contract stays callable directly, and refunds and claims never touch that contract. If the fork changes its interface, `requestExit` stops working, and only an exit signed with the validator key remains. The post-quantum notice above describes the planned fork of this kind.
 
-The examples below use the development signing form — `PRIVATE_KEY` in the environment, which is plaintext in your shell and process listings. On mainnet, drop it and sign with a Ledger or the encrypted keystore; see the note at the end of this section and [`SIGNING.md`](SIGNING.md).
+## Before you fund
 
-Deploy:
+The `fund` command checks most of this before it signs. It refuses if any check fails. Sending ETH to the pool straight from a wallet skips every one of these checks.
 
-```bash
-RPC_URL=http://localhost:8545 \
-PRIVATE_KEY=0x... \
-FUNDING_WINDOW_SECONDS=86400 \
-npm run deploy
-```
+- **Checked by the command:**
+  - the pool's withdrawal credentials match its own address;
+  - the deployed contract is the code this repository builds;
+  - your deposit-data file matches what the pool committed, with valid roots and BLS signatures for mainnet's genesis fork version;
+  - the beacon chain shows the validator with the pool's credentials at a finalized state, and at head shows it unslashed, not activated or exiting, with at least 1 ETH;
+  - the attempt is still open, and is the same attempt the command showed you.
+- **Read what it prints:** your target, the operator's target and its percentage, the other participants, and the deadline. You can pin the values you agreed so the command refuses anything else; see `EXPECTED_*` in [`COMMANDS.md`](COMMANDS.md).
+- **Check yourself:** that your copy of this repository is the genuine one, that the pool's source is verified on Sourcify, and which endpoints you are using.
+- **Agree with the group:** who is in, everyone's share, the funding window, that anyone credited can exit the validator, and where execution-layer rewards go.
 
-Generate predeposit and top-up deposit data with the printed pool withdrawal credentials, then commit the validator and submit the operator-funded predeposit:
+Deposit data is public by design. The operator must never share the validator's private keys, mnemonic, keystore passwords or signer credentials.
 
-```bash
-RPC_URL=http://localhost:8545 \
-BEACON_NODE_URL=http://localhost:5052 \
-PRIVATE_KEY=0x... \
-npm run commit-predeposit
-```
+## Execution-layer rewards
 
-`commit-predeposit`, `fund`, and `top-up` require `BEACON_NODE_URL` — a beacon node's REST API — because each one refuses to move capital without beacon confirmation.
+Priority fees and MEV go to the validator client's `fee_recipient`, which the operator sets and can change at any time. They do not follow the withdrawal credentials. By default the operator keeps them.
 
-After beacon confirmation, open a fixed funding attempt:
+If the group decides to share them, the operator deploys the optional `FeeRecipientForwarder` and points `fee_recipient` at it **after the top-up**. It accepts ETH unconditionally and has one function, `sweep`. Anyone can call `sweep`; it moves its whole balance into the pool, where it is split by share. It has no owner and no other destination. ETH that reaches it before the top-up cannot be swept until the top-up happens, and is lost if the top-up never does. Do not set the pool itself as `fee_recipient`: it refuses ordinary transfers before funding opens. The contract cannot check that the operator actually configured the forwarder; the only evidence is rewards arriving in it.
 
-```bash
-RPC_URL=http://localhost:8545 \
-PRIVATE_KEY=0x... \
-PARTICIPANTS=0xOperator,0xAlice,0xBob \
-FUNDING_TARGETS_GWEI=20000000000,6000000000,6000000000 \
-npm run open-funding-attempt
-```
+## What the contract does not do
 
-Participants fund, then the operator submits the top-up:
-
-```bash
-RPC_URL=http://localhost:8545 BEACON_NODE_URL=http://localhost:5052 PRIVATE_KEY=0x... npm run fund
-RPC_URL=http://localhost:8545 BEACON_NODE_URL=http://localhost:5052 PRIVATE_KEY=0x... npm run top-up
-RPC_URL=http://localhost:8545 npm run status
-```
-
-Optionally deploy the EL-rewards sidecar after top-up, configure the validator client's `fee_recipient` to the printed forwarder address, and sweep accumulated rewards permissionlessly:
-
-```bash
-RPC_URL=http://localhost:8545 PRIVATE_KEY=0x... npm run deploy-forwarder
-RPC_URL=http://localhost:8545 PRIVATE_KEY=0x... npm run sweep
-```
-
-Operational scripts:
-
-```bash
-RPC_URL=http://localhost:8545 PRIVATE_KEY=0x... npm run close-expired-funding-attempt
-RPC_URL=http://localhost:8545 PRIVATE_KEY=0x... npm run refund
-RPC_URL=http://localhost:8545 PRIVATE_KEY=0x... npm run claim
-RPC_URL=http://localhost:8545 PRIVATE_KEY=0x... npm run request-exit
-RPC_URL=http://localhost:8545 npm run status
-```
-
-The `PRIVATE_KEY=0x...` shown above is the development form. On mainnet, drop it and use `npm run <action>:ledger` with `LEDGER_ADDRESS` set, or store `RPC_URL` and `PRIVATE_KEY` in the encrypted keystore — see [`SIGNING.md`](SIGNING.md). Set `EXPECTED_CHAIN_ID=1` there too: it pins the connection to mainnet at the transport layer, so a command against an endpoint on some other chain refuses before it composes a transaction.
-
-Every environment variable, every default, and what each command prints when it fails are in [`COMMANDS.md`](COMMANDS.md).
-
-## Documentation
-
-- [`SECURITY.md`](SECURITY.md) — the security model: system and trust model, enforced invariants and where each is enforced, operational assumptions, and residual risks. The primary reference; read it before putting capital in.
-- [`VERIFICATION.md`](VERIFICATION.md) — what participants should verify before funding, how the runtime-code authenticity check works, the beacon preflights, and the cross-layer caveats.
-- [`ACCOUNTING.md`](ACCOUNTING.md) — the accounting model, balance increases that happen without a call, funding by plain transfer and the one state where it diverges from `fund()`, and event reconciliation.
-- [`SIGNING.md`](SIGNING.md) — signing and key custody: Ledger, encrypted keystore, what the device actually shows, and the `claimTo` / `refundTo` wart.
-- [`COMMANDS.md`](COMMANDS.md) — the command reference: defaults, the full environment-variable reference, forwarder operational detail, the end-to-end suite, and what a failure prints.
+It does not issue tokens or transferable claims, govern the validator, replace the operator, or rescue funds. It does not verify BLS signatures or beacon state; the commands do that off chain. It cannot consolidate the validator, switch it to `0x02` credentials, or take part in the post-quantum move. New staking features need a new contract.
 
 ## License
 
-MIT
+[MIT](LICENSE).

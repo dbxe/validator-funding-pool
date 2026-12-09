@@ -64,8 +64,8 @@ import {
 /// runs. Cases that consume a pool irreversibly come last.
 ///
 /// The `:ledger` entries are the same scripts against a network that needs a device on the
-/// USB bus, so nothing here executes them; `SECURITY.md` §5 lists that as the first of the
-/// three paths outside this harness.
+/// USB bus, so nothing here executes them; `COMMANDS.md`, "Setup", lists that among the
+/// paths outside this harness.
 ///
 /// Two mainnet system contracts are installed at their real mainnet addresses with their
 /// real code (`local-chain.ts`), and the chain id is left at Hardhat's 31337. That
@@ -737,8 +737,8 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   });
 
   it("on a network with ledgerAccounts the signer is LEDGER_ADDRESS, not the node's first account", async () => {
-    // The local `hardhat node` exposes twenty unlocked accounts, which is exactly the node the
-    // account-confusion entry in SECURITY.md §5 is about: the Ledger plugin lists them FIRST
+    // The local `hardhat node` exposes twenty unlocked accounts, which is exactly the node
+    // `COMMANDS.md` ("Ledger") means by unlocked accounts of its own: the Ledger plugin lists them FIRST
     // and appends the device account after them, so a command that took the first account
     // would resolve the operator's account zero here.
     const nodeAccounts = await chain.rpc<string[]>("eth_accounts");
@@ -1904,7 +1904,7 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   // -------------------------------------------------------------------------
 
   it("a plain transfer that lands after the pool tops up is reported as uncredited", async () => {
-    // The scenario `SECURITY.md` §5 calls "the `ToppedUp` plain-transfer race". Every
+    // The late-transfer case in `README.md` ("What can still go wrong"). Every
     // pre-broadcast check passes against a pool that is still `Funding`; the pool reaches
     // `ToppedUp` before the transfer is mined; the transfer succeeds and is accepted as pool
     // proceeds instead of being credited. Only the receipt's own logs tell the two apart.

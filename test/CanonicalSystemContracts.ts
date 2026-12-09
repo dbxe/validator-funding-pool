@@ -36,9 +36,9 @@ import {
 /// drift fail the unit suite instead. It needs no chain and no network: it is four string
 /// comparisons and a read of two files already in the checkout.
 ///
-/// `SECURITY.md` §5 ("The canonicity pin has never fired in anger") states the chain of
-/// evidence this closes. If a value here has to change, re-derive it from the upstream source
-/// named above `CANONICAL_SYSTEM_CONTRACTS` — never from what a chain reports.
+/// If a value here has to change, re-derive it from the upstream source named above
+/// `CANONICAL_SYSTEM_CONTRACTS` — never from what a chain reports. `COMMANDS.md`, "After a
+/// fork changes a system contract", lists every value that changes with it.
 interface FixtureExpectation {
   expectedRuntimeCodeHash: Hex;
   expectedRuntimeByteLength: number;

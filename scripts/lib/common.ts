@@ -1062,9 +1062,9 @@ export function optionalEnvBigInt(name: string): bigint | undefined {
 /// `FUNDING_WINDOW_SECONDS` in `open-funding-attempt`'s environment changes nothing at all.
 ///
 /// That is fatal rather than a warning. The window is the whole mitigation for the free
-/// liveness grief a listed participant can inflict (`SECURITY.md` §2, "Participants"): an
-/// operator who sets it here believes they are bounding how long everyone else's capital can be
-/// locked, and a warning on a security-relevant input that was silently ignored is a pass
+/// liveness grief a listed participant can inflict (`README.md`, "What can still go
+/// wrong"): an operator who sets it here believes they are bounding how long everyone else's
+/// capital can be locked, and a warning on a security-relevant input that was silently ignored is a pass
 /// reported for a decision that was never made.
 export function assertFundingWindowNotDeclared(label: string) {
   const declared = process.env.FUNDING_WINDOW_SECONDS ?? "";
@@ -1092,9 +1092,9 @@ const MIN_FUNDING_WINDOW_SECONDS = 3_600n;
 /// The widest funding window `deploy` will accept, in seconds. One year.
 ///
 /// Above it the window stops bounding anything: it exists so that a listed participant who
-/// never funds cannot lock everyone else's capital indefinitely (`SECURITY.md` §2,
-/// "Participants"), and a window measured in years is that lock. It is also the direction in
-/// which the contract breaks rather than merely disappoints — see
+/// never funds cannot lock everyone else's capital indefinitely (`README.md`, "What can
+/// still go wrong"), and a window measured in years is that lock. It is also the direction
+/// in which the contract breaks rather than merely disappoints — see
 /// `requireFundingWindowSeconds`.
 const MAX_FUNDING_WINDOW_SECONDS = 31_536_000n;
 
@@ -1406,8 +1406,8 @@ function declaredExpectedPool(): Address | undefined {
 /// `deploy` writes the record every other command's `EXPECTED_POOL` is checked against, so a
 /// declaration that is still in the environment when `deploy` runs is evidence the operator
 /// meant to act on the pool they already have. Left unchecked, the run deploys a second pool
-/// and overwrites that record with it — the "stale or swapped deployment record" entry in
-/// `SECURITY.md` §5, caused by the command that is supposed to be its source of truth. The
+/// and overwrites that record with it — a stale or swapped deployment record,
+/// caused by the command that is supposed to be its source of truth. The
 /// comparison is made before `writeDeployment`, so the existing record survives the refusal.
 export function assertFreshDeploymentMatchesExpectedPool(poolAddress: Address) {
   const expectedPool = declaredExpectedPool();
@@ -1606,7 +1606,7 @@ export type ForwarderScope =
 /// Everything the deployment record claims, checked against the chain before a command acts.
 ///
 /// The forwarder is scoped rather than always checked, and the reason is the escape-hatch
-/// liveness principle this repository enforces everywhere else (`SECURITY.md` §4, and the
+/// liveness principle this repository enforces everywhere else (the
 /// `request-exit` carve-outs): `refund`, `claim`, and `request-exit` are the paths that must
 /// keep working when other things are broken, and they do not touch the forwarder at all. Run
 /// unconditionally, `assertForwarderAuthenticity` handed a missing or stale
@@ -2479,9 +2479,8 @@ export async function assertBeaconValidatorReadyForFunding(
 /// Nor can anything re-check after that approval. `@nomicfoundation/hardhat-ledger` handles a
 /// single `eth_sendTransaction` by signing on the device and returning an
 /// `eth_sendRawTransaction` for the signed bytes, so signing and broadcasting are two halves
-/// of one call with no seam a script can reach into. See the residual-risk entry in
-/// `SECURITY.md` §5 for the whole window, and for the deferred sign-without-broadcast
-/// pipeline that would close the device half.
+/// of one call with no seam a script can reach into. Closing the device half would
+/// take a sign-without-broadcast pipeline, which this repository does not have.
 ///
 /// A changed balance is fatal rather than a fresh prompt. An excess balance is resolvable,
 /// but only by a person reading the current number, which is what re-running the command
@@ -3208,7 +3207,7 @@ function parseExpectedPubkey(declared: string): Hex {
 /// check it against, and where the file is there this makes the identical check.
 ///
 /// It does not become a hard dependency. `request-exit` is the recovery path — the one
-/// command deliberately carved out of §4's "a live beacon endpoint is available" assumption,
+/// command deliberately carved out of the "a live beacon endpoint is available" assumption,
 /// because refusing there lets an unavailable dependency disable the escape hatch — and a
 /// deposit-data file that is missing, unreadable, or malformed is the same class of
 /// unavailability. So an unreadable file is a warning naming the reason, and the command
@@ -3404,9 +3403,10 @@ export function formatGasPrice(value: bigint): string {
 //
 // The numbers still come from the connected endpoint — `eth_estimateGas`, `eth_feeHistory`,
 // and the latest block's gas limit — and are covered by the same trusted-endpoint assumption
-// as every other read (`SECURITY.md` §2). Nothing here bounds a fee. On the Ledger path the
-// device renders the fee it signs, so an inflated one is shown to a person first; the
-// keystore path has no such gate, which is why the fields are printed before every write.
+// as every other read (`README.md`, "What can still go wrong"). Nothing here bounds a fee.
+// On the Ledger path the device renders the fee it signs, so an inflated one is shown to a
+// person first; the keystore path has no such gate, which is why the fields are printed
+// before every write.
 // ---------------------------------------------------------------------------
 
 /// The public actions the fee fields need. Structural, so the tests can drive it.
@@ -3596,8 +3596,8 @@ const STATE_FUNDING = 2;
 /// Defaults on whenever the connection signs with a Ledger; `FUND_VIA_TRANSFER`
 /// forces it on (`1`) or off (`0`) on any network.
 ///
-/// The two paths are identical in every pool state but one; see "Plain-Transfer Funding —
-/// The One Divergence" in `ACCOUNTING.md` for the window in which the transfer path is
+/// The two paths are identical in every pool state but one; see the late-transfer
+/// example in `README.md` for the window in which the transfer path is
 /// accepted as pool proceeds where `fund()` would have reverted.
 export function fundViaPlainTransfer(networkConfig: { ledgerAccounts?: readonly string[] }): boolean {
   const override = process.env.FUND_VIA_TRANSFER;
@@ -3649,8 +3649,8 @@ export interface ObservedLog {
 /// pool's `receive()` accepts ETH in the `ToppedUp` state as pool proceeds and emits
 /// `EthReceivedViaCall` instead of crediting the sender — the transaction succeeds, the
 /// balance moves, and the sender recovers only their pro-rata share. Both plain-transfer
-/// routes into that state (the double-send race and the lying-EL-RPC route, `SECURITY.md`
-/// §5, "The `ToppedUp` plain-transfer race") end in exactly this receipt, and every
+/// routes into that state (the double-send race and the lying-EL-RPC route; `README.md`,
+/// "What can still go wrong") end in exactly this receipt, and every
 /// pre-broadcast check read the same endpoint that let it happen.
 ///
 /// What the receipt buys is narrower than it once claimed here, and worth stating exactly. It
@@ -3659,7 +3659,7 @@ export interface ObservedLog {
 /// failures this check exists for: a stale read, a race lost in the mempool, a pool that
 /// reached `ToppedUp` between the last check and inclusion. It is NOT independent of the
 /// endpoint. `eth_getTransactionReceipt` goes to the same place as every other read here, and
-/// an endpoint dishonest enough to fake pool state can fake a receipt. §2's trusted-endpoint
+/// an endpoint dishonest enough to fake pool state can fake a receipt. The trusted-endpoint
 /// assumption is load-bearing under this check as much as under the ones before it.
 ///
 /// This is detection, not prevention — the ETH has already moved. It converts a silent
@@ -3769,10 +3769,10 @@ export type PayoutEventName = (typeof POOL_PAYOUT_EVENTS_ABI)[number]["name"];
 ///
 /// `claim` and `refund` used to print the destination only after mining — `Claimed to <x> in
 /// block <n>` — which is the one moment at which it is no longer a decision. On the Ledger
-/// path that is the whole exposure of the `claimTo`/`refundTo` wart (`SIGNING.md`): the
+/// path that is the whole exposure of the `claimTo`/`refundTo` wart (`COMMANDS.md`, "Redirected payouts"): the
 /// recipient is an ABI argument, so the device renders the pool as the destination and `0` as
 /// the value while the address that receives every wei sits in calldata it does not show.
-/// `SIGNING.md`'s mitigation ladder tells the operator to derive the recipient independently
+/// `COMMANDS.md` tells the operator to derive the recipient independently
 /// and compare it against "the address the script prints before you approve on the device" —
 /// and until this printed, there was no such address.
 ///
