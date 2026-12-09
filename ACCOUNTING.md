@@ -93,7 +93,7 @@ It is not independent of the endpoint. `eth_getTransactionReceipt` goes to the s
 - If a funding transaction is stuck, replace it at the same nonce. Never send a second transaction at a new nonce.
 - The final re-read narrows the window; it cannot close it. No off-chain check can.
 - If the receipt check fires, the ETH is already gone. Run `npm run status` and reconcile before sending anything else.
-- The final re-read is only as fresh as `RPC_URL`. Use an endpoint you control or trust, over TLS: on plaintext `http://` to a non-loopback host, anyone on the network path has the same capability as a dishonest endpoint. Every command warns when either URL is plaintext.
+- The final re-read is only as fresh as `RPC_URL`. Use an endpoint you control or trust, over TLS: on plaintext `http://` to a non-loopback host, anyone on the network path has the same capability as a dishonest endpoint.
 - If certainty matters more than clear signing, use the calldata path with `FUND_VIA_TRANSFER=0`. A late `fund()` reverts and the ETH stays with the sender. That is the trade: the transfer path buys a readable device screen at the cost of the revert acting as a safety net in this one window.
 
 ## Event Reconciliation

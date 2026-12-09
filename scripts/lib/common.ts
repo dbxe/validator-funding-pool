@@ -254,18 +254,8 @@ export interface SignerConnection {
 }
 
 /// The part of Hardhat's resolved `NetworkConfig` these scripts read.
-///
-/// `url` is optional because it exists on `type: "http"` networks only — an
-/// `edr-simulated` network has no endpoint to resolve — and it is NOT a string. Hardhat 3
-/// resolves an http network's `url` into a `ResolvedConfigurationVariable`
-/// (`hardhat/dist/src/internal/builtin-plugins/network-manager/type-extensions/config.d.ts`
-/// line 165), whose `get()`/`getUrl()` is the only way to the value
-/// (`hardhat/dist/src/types/config.d.ts` lines 14-41). That indirection is the whole point:
-/// the value may live in the encrypted keystore rather than in `process.env`, and it is
-/// fetched — and cached — on first use.
 export interface ResolvedNetworkConfigView {
   ledgerAccounts?: readonly string[];
-  url?: { getUrl: () => Promise<string> };
 }
 
 /// The receipt fields every post-broadcast check reads. `status` is `"success"` or
@@ -431,92 +421,6 @@ interface ObservedReplacement {
   reason: string;
   replacedTransaction: ObservedTransaction;
   transaction: ObservedTransaction;
-}
-
-/// Hostnames whose traffic never leaves the machine, so plaintext HTTP to them is not on
-/// any wire an observer can sit on. `URL.hostname` keeps the brackets for an IPv6 literal.
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (host === "localhost" || host === "::1" || host === "[::1]") return true;
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
-}
-
-/// The endpoint the connection will actually send JSON-RPC to, whatever it came from.
-///
-/// Reading `process.env.RPC_URL` here would check the wrong thing. `RPC_URL` is a
-/// `configVariable()` in `hardhat.config.ts`, and Hardhat resolves such a variable from the
-/// environment FIRST and only then runs the `configurationVariables` hook chain that the
-/// keystore plugin handles
-/// (`hardhat/dist/src/internal/core/configuration-variables.js`, `_getRawValue`, lines
-/// 77-92). So on the path this repository documents for mainnet — `RPC_URL` stored in the
-/// encrypted keystore, nothing exported — `process.env.RPC_URL` is `undefined` and the
-/// warning below could never fire for the endpoint every command was about to trust.
-///
-/// `getUrl()` is awaited rather than guessed at: the resolved value is cached on the
-/// variable after the first fetch (`BaseResolvedConfigurationVariable.get`, lines 19-24), so
-/// by `assertActiveSigner` — which runs after `getWalletClients()` has already made an
-/// `eth_accounts` request over this connection — the string is in hand with no second
-/// keystore prompt. On `status`, which calls this before its first request, the resolution
-/// is what the very next line would have triggered anyway.
-///
-/// Anything that goes wrong resolving it is swallowed: an unset `RPC_URL` or a value that is
-/// not a URL is not this function's business, and whatever consumes the endpoint fails on it
-/// there, loudly, a moment later. A warning must never be the thing that ends a run.
-async function resolvedEndpointUrl(connection: SignerConnection): Promise<string | undefined> {
-  const url = connection.networkConfig.url;
-  if (url === undefined) return undefined;
-  try {
-    return await url.getUrl();
-  } catch {
-    return undefined;
-  }
-}
-
-/// The URL schemes that carry JSON-RPC in the clear. `ws:` is as plaintext as `http:` and
-/// viem's transports accept it; a WebSocket `RPC_URL` was passing this check silently.
-const PLAINTEXT_PROTOCOLS = new Set(["http:", "ws:"]);
-
-/// Warns, loudly, when either endpoint is plaintext — `http:` or `ws:` — to a non-loopback
-/// host.
-///
-/// Not fatal: a node on the operator's own LAN over plain HTTP is a legitimate and common
-/// setup, and refusing it would push people toward worse workarounds. But `SECURITY.md` §2
-/// describes what a dishonest endpoint can do — lie about validator state, lie about pool
-/// state, and on the plain-transfer path turn one ordinary funding transfer into a donation
-/// — and over plaintext that entire capability belongs to anyone on the path, not just to
-/// whoever runs the endpoint. TLS is what limits it to the operator of the URL.
-///
-/// The RPC endpoint comes from the resolved connection, not from `process.env` — see
-/// `resolvedEndpointUrl`. `BEACON_NODE_URL` is a plain environment variable everywhere in
-/// this repository (`requireBeaconNodeUrl` is the only reader, and it reads
-/// `process.env.BEACON_NODE_URL`), so for it the environment IS the resolved value.
-export async function warnOnPlaintextEndpoints(connection: SignerConnection) {
-  const endpoints = [
-    { name: "RPC_URL", value: await resolvedEndpointUrl(connection) },
-    { name: "BEACON_NODE_URL", value: process.env.BEACON_NODE_URL },
-  ] as const;
-  for (const { name, value } of endpoints) {
-    if (value === undefined || value === "") continue;
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      // Not this function's business: whatever consumes the value fails on it there.
-      continue;
-    }
-    if (!PLAINTEXT_PROTOCOLS.has(url.protocol) || isLoopbackHost(url.hostname)) continue;
-    console.warn(
-      `\nWARNING: ${name} is plaintext ${url.protocol}// to ${url.hostname}, which is not ` +
-        `loopback.\n` +
-        `  Anyone on the network path — not merely whoever runs that endpoint — can read every ` +
-        `request and rewrite every response.\n` +
-        `  That is the full lying-endpoint capability described in SECURITY.md §2: false ` +
-        `validator state, false pool state, and on the plain-transfer funding path a single ` +
-        `ordinary transfer turned into a donation.\n` +
-        `  Use ${url.protocol === "ws:" ? "wss://" : "https://"}, or a node reached over ` +
-          `loopback or an SSH tunnel.\n`,
-    );
-  }
 }
 
 /// The hardhat global option that skips compilation before a task runs.
@@ -822,15 +726,11 @@ export async function resolveSigningWallet<W extends { account: { address: Addre
 /// printed and nothing about it is asserted — an environment-supplied `PRIVATE_KEY` that
 /// outranks a keystore entry is exactly the case this catches, and it is invisible without
 /// a declaration to check against.
-///
-/// It is `async` for one reason: the plaintext-endpoint warning it fires first has to await
-/// the connection's resolved RPC URL, which Hardhat hands over a promise.
 export async function assertActiveSigner(
   connection: SignerConnection,
   activeAddress: Address,
   label: string,
 ): Promise<Address> {
-  await warnOnPlaintextEndpoints(connection);
   console.log(`${label} active signer: ${activeAddress} (network ${connection.networkName})`);
 
   const expectedSigner = process.env.EXPECTED_SIGNER ?? "";
