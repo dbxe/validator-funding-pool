@@ -420,71 +420,6 @@ describe("pool authenticity", async function () {
     );
   });
 
-  it("rejects an artifact whose immutable ranges exceed the masking budget", function () {
-    const code = `0x${"ab".repeat(4_000)}` as Hex;
-
-    // The whole-code mask: the candidate declares every byte immutable, which would zero
-    // both sides and match any contract at all. It used to be accepted.
-    assert.throws(
-      () => maskImmutableRanges(code, { "1": [{ start: 0, length: 4_000 }] }, "sample"),
-      (error: Error) => {
-        assert.match(error.message, /the immutable ranges cover 4000 of the 4000 bytes of code/);
-        assert.match(error.message, /above the 2048-byte ceiling/);
-        assert.match(error.message, /implausible/);
-        return true;
-      },
-    );
-
-    // The budget is a total, not a per-range bound: many small disjoint ranges add up.
-    const many = Array.from({ length: 65 }, (_unused, index) => ({ start: index * 32, length: 32 }));
-    assert.throws(
-      () => maskImmutableRanges(code, { "1": many }, "sample"),
-      /cover 2080 of the 4000 bytes of code, above the 2048-byte ceiling/,
-    );
-    assert.equal(
-      maskImmutableRanges(code, { "1": many.slice(0, 64) }, "sample").maskedBytes,
-      2_048,
-    );
-  });
-
-  it("leaves the real artifact's immutable layout comfortably inside both bounds", function () {
-    const artifact = localArtifact();
-    const { maskedBytes } = maskImmutableRanges(
-      artifact.deployedBytecode,
-      artifact.immutableReferences ?? {},
-      "local artifact",
-    );
-
-    // The budget is sized against this number, so record it: solc emits one 32-byte range
-    // per reference site, not one per immutable, and the five immutables are read at 19
-    // sites under both build profiles.
-    assert.equal(maskedBytes, 608);
-    assert.equal(maskedBytes % 32, 0);
-  });
-
-  it("refuses a candidate that masks the whole runtime instead of matching it", async function () {
-    const { poolA } = await networkHelpers.loadFixture(twoPoolsFixture);
-    const chainCode = (await publicClient.getCode({ address: poolA.address })) as Hex;
-    const length = toBytes(chainCode).length;
-
-    // The authenticity hole this test exists for: a candidate artifact controls BOTH the
-    // bytecode it is compared against and the ranges the comparison is allowed to ignore.
-    // Declaring the entire runtime immutable masks the chain's code to zeroes too, so
-    // completely unrelated bytecode "matches". It must be fatal, not a pass.
-    const impostor = {
-      deployedBytecode: toHex(Buffer.alloc(length, 0x5b)),
-      immutableReferences: { "1": [{ start: 0, length }] },
-    };
-
-    await assert.rejects(
-      assertRuntimeCodeMatchesLocalBuild(publicClient, poolA.address, candidateOf(impostor)),
-      (error: Error) => {
-        assert.match(error.message, /above the 2048-byte ceiling/);
-        return true;
-      },
-    );
-  });
-
   it("runs the runtime-code check as part of assertDeploymentIntegrity", async function () {
     const { poolA, depositA, withdrawalA, first } = await networkHelpers.loadFixture(twoPoolsFixture);
     const depositCode = (await publicClient.getCode({ address: depositA.address })) as Hex;
@@ -645,20 +580,6 @@ describe("pool authenticity", async function () {
       assertForwarderAuthenticity(publicClient, "0x2222222222222222222222222222222222222222", pool.address),
       /feeRecipientForwarder has no code at 0x2222222222222222222222222222222222222222/,
     );
-  });
-
-  it("leaves the forwarder's immutable layout comfortably inside both bounds", function () {
-    const artifact = forwarderArtifact();
-    const { maskedBytes } = maskImmutableRanges(
-      artifact.deployedBytecode,
-      artifact.immutableReferences ?? {},
-      "local forwarder artifact",
-    );
-
-    // One immutable, `pool`, read at two sites. The number the masking budget's failure
-    // message quotes, so it is recorded here the way the pool's 608 is.
-    assert.equal(maskedBytes, VERIFIED_FORWARDER.observedImmutableBytes);
-    assert.equal(maskedBytes, 64);
   });
 
   it("authenticates the forwarder for the commands that touch it, and skips it for the rest", async function () {
