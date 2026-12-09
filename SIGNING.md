@@ -118,7 +118,7 @@ The device shows what is sent, which is the ceiling. It defaults to twice the fe
 
 The two deployment rows are the weakest position on this list. A creation transaction gives the device nothing checkable: no destination, no decodable arguments, just a bytecode blob. You cannot verify a deployment on the device, so verify it after.
 
-Before publishing the pool address to anyone, independently confirm that the deployed runtime bytecode and the immutables baked into it match the build you intended — read `depositContract`, `withdrawalRequestPredeploy`, `operator`, `fundingWindowDuration`, and `withdrawalCredentials` back from the chain, compare the runtime code hash against a local build, and verify the source on Sourcify (`clear-signing/README.md` requires Sourcify verification anyway for registry submission). `npm run deploy` writes all five immutables into the deployment record, and every later script re-reads them from the live pool and refuses on a mismatch. That comparison only detects a deployment record that drifted from the pool, not a pool that was wrong from the first block — which is why every script also derives the withdrawal credentials from the pool's own address and compares the pool's runtime code against your local build. The bytecode comparison is automatic now; Sourcify verification and the repository's own provenance are still yours to check.
+Before publishing the pool address to anyone, independently confirm that the deployed runtime bytecode and the immutables baked into it match the build you intended — read `depositContract`, `withdrawalRequestPredeploy`, `operator`, `fundingWindowDuration`, and `withdrawalCredentials` back from the chain, compare the runtime code hash against a local build, and verify the source on Sourcify. `npm run deploy` writes all five immutables into the deployment record, and every later script re-reads them from the live pool and refuses on a mismatch. That comparison only detects a deployment record that drifted from the pool, not a pool that was wrong from the first block — which is why every script also derives the withdrawal credentials from the pool's own address and compares the pool's runtime code against your local build. The bytecode comparison is automatic now; Sourcify verification and the repository's own provenance are still yours to check.
 
 ## The `claimTo` And `refundTo` Wart
 
@@ -132,14 +132,3 @@ Mitigations, in order:
 2. Reach for `claimTo` / `refundTo` only when the signing account genuinely cannot receive ETH.
 3. When you must redirect, derive the recipient independently on a second machine and compare it against the address the script prints before you approve on the device. `claim` and `refund` print it *before* they compose the transaction — `claim pool: <address>`, `claim recipient: <address>`, `claim amount: <wei>`, followed on the redirected path by a multi-line notice saying in as many words that this address rides in calldata the device will not render and must be compared now. This detects a tampered env file; it does not detect a tampered signing host, which composed that printed line too.
 4. Read the confirmation after mining. `assertPayoutReachedRecipient` decodes the pool's own `Claimed` / `Refunded` event out of the receipt — `recipient` is an indexed topic on both — and the command fails, naming the intended address and the actual one, if they differ. It is the same detection-not-prevention shape as the funding credit check: the ETH has already moved, and what it converts is a silent redirection into a named failure.
-5. An ERC-7730 descriptor (see below) lets wallets that support it render the recipient. It does not help the Hardhat Ledger path, which requests no descriptor resolution.
-
-## ERC-7730 Clear-Signing Descriptor
-
-The repository ships a descriptor that can make registry-aware wallets render those arguments. It changes nothing about the `npm run *:ledger` commands.
-
-`clear-signing/` holds an ERC-7730 descriptor for the pool's user-facing functions. Submitting it to Ledger's registry is what makes wallets that consult the registry render arguments — the `claimTo` recipient in particular — instead of a data hash.
-
-It does not change what `npm run *:ledger` shows. `@nomicfoundation/hardhat-ledger` calls `ledgerService.resolveTransaction(tx, {}, {})` with an empty resolution config, so it requests no external-plugin, token, or NFT descriptor for any transaction. Hardhat calldata paths stay blind-signed regardless of what is published. The descriptor is for participants who sign the same calls through Ledger Live or another registry-aware wallet.
-
-See `clear-signing/README.md` for the deployment binding and registry submission steps.
