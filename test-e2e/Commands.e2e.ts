@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -107,6 +107,7 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   let pool: Address;
   let withdrawalCredentials: Hex;
   let deposits: GeneratedDepositData;
+  const ledgerCommands = new Set<string>();
 
   before(async () => {
     chain = await LocalChain.start();
@@ -148,6 +149,52 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
 
   function asParticipant(extra: Record<string, string | undefined> = {}) {
     return baseEnv({ PRIVATE_KEY: participant.privateKey, ...extra });
+  }
+
+  // The real Ledger hook appends the configured account after the account served by the node.
+  // Only that appended wallet reaches the blocked transport. The preload also observes
+  // default wallet selection for contract instances used just for reads.
+  async function assertChosenLedgerWallet(
+    script: string,
+    signer: LocalAccount,
+    env: Record<string, string | undefined> = baseEnv(),
+  ) {
+    ledgerCommands.add(script);
+    const snapshot = await chain.rpc<string>("evm_snapshot");
+    const block = await chain.rpc<string>("eth_blockNumber");
+    const proxy = await RpcProxy.start(chain.url, {
+      onResponse(call, reply) {
+        if (call.method === "eth_accounts") reply.result = [outsider.address];
+      },
+    });
+
+    try {
+      const guard = path.join(REPO_ROOT, "test-e2e", "block-ledger-transport.cjs");
+      const result = expectFailure(await runCommand({
+        script,
+        network: "ledger",
+        env: {
+          ...env,
+          RPC_URL: proxy.url,
+          LEDGER_ADDRESS: signer.address,
+          E2E_OBSERVE_DEFAULT_WALLET: "1",
+          NODE_OPTIONS: `--require ${guard}`,
+        },
+      }));
+
+      assertOutputContains(result, "[e2e] observing default wallet selection");
+      assertOutputLacks(result, "[e2e] command requested the default wallet");
+      assertActiveSignerPrinted(result, script, signer.address.toLowerCase());
+      assertOutputOrder(
+        result,
+        `${script} fees, as this endpoint suggests them`,
+        "ledger device access is blocked",
+      );
+      assert.equal(await chain.rpc<string>("eth_blockNumber"), block);
+    } finally {
+      await proxy.stop();
+      await chain.rpc("evm_revert", [snapshot]);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -277,6 +324,13 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   // -------------------------------------------------------------------------
   // 1. deploy
   // -------------------------------------------------------------------------
+
+  it("deploy prepares the transaction with the chosen Ledger wallet", async () => {
+    await assertChosenLedgerWallet("deploy", operator, baseEnv({
+      DEPLOYMENT_FILE: path.join(workdir, "ledger-deployment.json"),
+      FUNDING_WINDOW_SECONDS: "86400",
+    }));
+  });
 
   it("deploy writes a record for a pool whose runtime code it verified", async () => {
     const result = expectSuccess(
@@ -482,6 +536,10 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assert.equal(await chain.rpc<string>("eth_blockNumber"), before);
   });
 
+  it("commit-predeposit prepares the transaction with the chosen Ledger wallet", async () => {
+    await assertChosenLedgerWallet("commit-predeposit", operator);
+  });
+
   it("commit-predeposit submits the 1 ETH predeposit once absence is proven", async () => {
     const result = expectSuccess(
       await runCommand({ script: "commit-predeposit", env: asOperator() }),
@@ -592,6 +650,13 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assertReadableFailure(result, "open-funding-attempt", "eth_estimateGas failed");
     assertOutputContains(result, "NotOperator");
     assert.equal(await chain.rpc<string>("eth_blockNumber"), before);
+  });
+
+  it("open-funding-attempt prepares the transaction with the chosen Ledger wallet", async () => {
+    await assertChosenLedgerWallet("open-funding-attempt", operator, baseEnv({
+      PARTICIPANTS: `${operator.address},${participant.address}`,
+      FUNDING_TARGETS_GWEI: `${TARGET_GWEI},${TARGET_GWEI}`,
+    }));
   });
 
   it("open-funding-attempt opens the declared participant set", async () => {
@@ -891,6 +956,12 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   // 6. Funding, the calldata path
   // -------------------------------------------------------------------------
 
+  for (const [route, transferFlag] of [["calldata", "0"], ["transfer", "1"]]) {
+    it(`fund prepares the ${route} transaction with the chosen Ledger wallet`, async () => {
+      await assertChosenLedgerWallet("fund", participant, baseEnv({ FUND_VIA_TRANSFER: transferFlag }));
+    });
+  }
+
   it("fund credits a participant over the fund() calldata path", async () => {
     const result = expectSuccess(
       await runCommand({ script: "fund", env: asParticipant({ FUND_VIA_TRANSFER: "0" }) }),
@@ -962,6 +1033,10 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   // 8. Closing the expired attempt, and refunding out of it
   // -------------------------------------------------------------------------
 
+  it("close-expired-funding-attempt prepares the transaction with the chosen Ledger wallet", async () => {
+    await assertChosenLedgerWallet("close-expired-funding-attempt", operator);
+  });
+
   it("close-expired-funding-attempt converts active funding into refund claims", async () => {
     const result = expectSuccess(
       await runCommand({ script: "close-expired-funding-attempt", env: asOperator() }),
@@ -979,6 +1054,14 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assert.equal(await readPool<number>("state"), 1);
     assert.equal(await readPool<bigint>("refundableWeiOf", [participant.address]), TARGET_WEI);
   });
+
+  for (const redirected of [false, true]) {
+    it(`refund prepares the ${redirected ? "redirected" : "self"} payout with the chosen Ledger wallet`, async () => {
+      await assertChosenLedgerWallet("refund", participant, baseEnv({
+        RECIPIENT: redirected ? outsider.address : undefined,
+      }));
+    });
+  }
 
   it("refund pays out a real refundable balance", async () => {
     const before = await chain.publicClient.getBalance({ address: participant.address });
@@ -1130,6 +1213,10 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assert.equal(await chain.rpc<string>("eth_blockNumber"), before);
   });
 
+  it("top-up prepares the transaction with the chosen Ledger wallet", async () => {
+    await assertChosenLedgerWallet("top-up", operator);
+  });
+
   it("top-up submits the 31 ETH deposit", async () => {
     const result = expectSuccess(await runCommand({ script: "top-up", env: asOperator() }));
 
@@ -1214,6 +1301,29 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     }
   });
 
+  it("status reads the pool without preparing or sending a transaction", async () => {
+    const transactionMethods: unknown[] = [];
+    const proxy = await RpcProxy.start(chain.url, {
+      onResponse(call) {
+        if (["eth_estimateGas", "eth_feeHistory", "eth_sendTransaction", "eth_sendRawTransaction"].includes(String(call.method))) {
+          transactionMethods.push(call.method);
+        }
+      },
+    });
+    try {
+      const result = expectSuccess(await runCommand({
+        script: "status",
+        network: "read",
+        env: baseEnv({ RPC_URL: proxy.url }),
+      }));
+      assertOutputContains(result, `Pool: ${pool}`);
+      assertOutputLacks(result, "status fees,");
+      assert.deepEqual(transactionMethods, []);
+    } finally {
+      await proxy.stop();
+    }
+  });
+
   it("EXPECTED_CHAIN_ID pins the connection, and refuses a chain that is not it", async () => {
     // The pin is hardhat's own `chainId` field on the http network, which installs a
     // ChainIdValidatorHandler ahead of every other request handler. Mainnet operators set
@@ -1290,6 +1400,13 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
   // -------------------------------------------------------------------------
   // 12. request-exit, against the real EIP-7002 predeploy
   // -------------------------------------------------------------------------
+
+  it("request-exit prepares the transaction with the chosen Ledger wallet", async () => {
+    await beacon.withScenario(
+      () => beacon.setValidator(deposits.pubkey, activeValidator(withdrawalCredentials)),
+      () => assertChosenLedgerWallet("request-exit", operator),
+    );
+  });
 
   it("request-exit sends a full-exit request once the validator is exit-eligible", async () => {
     // The fee comes from the real predeploy runtime, not a mock: `currentExitRequestFee`
@@ -1387,6 +1504,10 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
 
   let forwarder: Address;
 
+  it("deploy-forwarder prepares the transaction with the chosen Ledger wallet", async () => {
+    await assertChosenLedgerWallet("deploy-forwarder", operator);
+  });
+
   it("deploy-forwarder records a forwarder it verified against the local build", async () => {
     const result = expectSuccess(
       await runCommand({ script: "deploy-forwarder", env: asOperator() }),
@@ -1478,6 +1599,16 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assertOutputLacks(result, "Swept in block");
   });
 
+  it("sweep prepares the transaction with the chosen Ledger wallet", async () => {
+    const original = await chain.publicClient.getBalance({ address: forwarder });
+    await chain.rpc("hardhat_setBalance", [forwarder, "0x1"]);
+    try {
+      await assertChosenLedgerWallet("sweep", operator);
+    } finally {
+      await chain.rpc("hardhat_setBalance", [forwarder, `0x${original.toString(16)}`]);
+    }
+  });
+
   it("sweep proves the forwarder's balance reached the pool", async () => {
     const rewards = parseEther("0.25");
     const wallet = chain.walletFor(outsider);
@@ -1519,6 +1650,14 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assert.equal(await chain.publicClient.getBalance({ address: forwarder }), 0n);
     assert.equal(await chain.publicClient.getBalance({ address: pool }), poolBefore + rewards);
   });
+
+  for (const redirected of [false, true]) {
+    it(`claim prepares the ${redirected ? "redirected" : "self"} payout with the chosen Ledger wallet`, async () => {
+      await assertChosenLedgerWallet("claim", participant, baseEnv({
+        RECIPIENT: redirected ? outsider.address : undefined,
+      }));
+    });
+  }
 
   it("claim redirected says, before signing, that the device will not render the recipient", async () => {
     // The swept rewards are pool proceeds, so both participants now have something to claim —
@@ -2013,5 +2152,29 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
       await chain.publicClient.getBalance({ address: outsider.address }),
       before + partial,
     );
+  });
+
+  const commands = readdirSync(path.join(REPO_ROOT, "scripts"))
+    .filter((entry) => entry.endsWith(".ts"))
+    .map((entry) => path.basename(entry, ".ts"));
+
+  for (const script of commands.filter((command) => command !== "status")) {
+    it(`${script} refuses --no-compile before using its inputs`, async () => {
+      const result = expectFailure(await runCommand({
+        script,
+        args: ["--no-compile"],
+        env: asOperator({ DEPLOYMENT_FILE: path.join(workdir, "missing.json") }),
+      }));
+      assertReadableFailure(
+        result,
+        script,
+        `${script}: --no-compile was passed, and this command will not run with it.`,
+      );
+      assertOutputLacks(result, "Deployment record:");
+    });
+  }
+
+  it("exercises each transacting script with the chosen Ledger wallet", () => {
+    assert.deepEqual([...ledgerCommands].sort(), commands.filter((command) => command !== "status").sort());
   });
 });

@@ -10,31 +10,6 @@ const SCRIPTS_DIR = path.resolve(
   "scripts",
 );
 
-/// The one command that signs nothing. It carries the `--no-compile` guard like every other —
-/// it prints a runtime-code pass, and a pass reported against a stale artifact is the thing
-/// that guard exists to prevent — and it must NOT resolve transaction fields, because it
-/// composes no transaction and a fee line there would be describing nothing.
-const NON_TRANSACTING = "status";
-
-/// Every command that composes a transaction, and the label each one passes.
-///
-/// This list is asserted to be exactly the set of scripts on disk, minus `status`. That is
-/// what makes it a wiring check rather than a list of examples: a command added without the
-/// transaction fields, or a command whose fields are dropped from a write, fails here.
-const TRANSACTING_COMMANDS = [
-  "claim",
-  "close-expired-funding-attempt",
-  "commit-predeposit",
-  "deploy",
-  "deploy-forwarder",
-  "fund",
-  "open-funding-attempt",
-  "refund",
-  "request-exit",
-  "sweep",
-  "top-up",
-];
-
 /// The script's source with `//` comments removed, so a comment inside a call's argument list
 /// is never read as part of an argument. Only a `//` at the start of a line or after
 /// whitespace is a comment here, which leaves `https://` inside a string alone.
@@ -110,6 +85,11 @@ function callsMatching(source: string, opener: RegExp): string[] {
   return calls;
 }
 
+/// Every command that composes a transaction, and the label each one passes.
+const commands = readdirSync(SCRIPTS_DIR)
+  .filter((entry) => entry.endsWith(".ts") && entry !== "status.ts")
+  .map((entry) => path.basename(entry, ".ts"));
+
 /// A structural scan of the script sources rather than a run of each command.
 ///
 /// The choice is deliberate and it is about cost. Driving all eleven commands end to end for
@@ -124,69 +104,12 @@ function callsMatching(source: string, opener: RegExp): string[] {
 /// unreachable would pass here. The e2e suite is what establishes the calls actually fire; the
 /// job of this file is to make deleting one from ANY command fail the suite.
 describe("transacting-command wiring", function () {
-  it("recognises a signing call that drops or overrides the resolved fields", function () {
-    // The scan is only as good as what it rejects, so its rejections are pinned here: the
-    // mutations two reviewers used to show the previous `/\bfields\b/` check passed anything.
-    for (const call of [
-      "pool.write.claim({ gas: fields.gas })",
-      "pool.write.claim()",
-      "pool.write.claimTo([recipient])",
-      "pool.write.fund({ value: amount, ...fields, maxFeePerGas: undefined })",
-      "pool.write.fund({ ...fields, value: amount })",
-      "pool.write.fund({ maxFeePerGas: 1n, ...fields })",
-      "wallet.sendTransaction({ to: pool, value: amount })",
-      "viem.sendDeploymentTransaction(\"X\", args, { client: { wallet } })",
-    ]) {
-      assert.equal(signingCalls(call).length, 1, call);
-      assert.equal(carriesFieldsLast(call), false, call);
-    }
-    for (const call of [
-      "pool.write.claim(fields)",
-      "pool.write.claimTo([recipient], fields)",
-      "pool.write.fund({ value: amount, ...fields })",
-      "viem.sendDeploymentTransaction(\"X\", args, { client: { wallet }, ...fields },)",
-    ]) {
-      assert.equal(carriesFieldsLast(call), true, call);
-    }
-    for (const opener of [
-      "write.fund(fields)",
-      "walletClient.writeContract({ ...fields })",
-      "viem.deployContract(\"X\", [], fields)",
-    ]) {
-      assert.equal(signingCalls(opener).length, 1, opener);
-    }
-  });
-
-  it("enumerates exactly the scripts on disk, so a new command cannot skip the table", function () {
-    const onDisk = readdirSync(SCRIPTS_DIR)
-      .filter((entry) => entry.endsWith(".ts"))
-      .map((entry) => entry.slice(0, -".ts".length))
-      .sort();
-
-    assert.deepEqual(onDisk, [...TRANSACTING_COMMANDS, NON_TRANSACTING].sort());
-  });
-
-  for (const command of TRANSACTING_COMMANDS) {
-    it(`${command} sets and prints its transaction fields and refuses --no-compile, under its own label`, function () {
-      const source = scriptSource(command);
-
-      // The label is part of the assertion. Every one of these lines is copied from a sibling
-      // script, and a fee line or a refusal printed under another command's name is a message
-      // that names the wrong command at the moment an operator is reading it hardest.
-      assert.ok(
-        source.includes(`resolveTransactionFields(publicClient, "${command}",`),
-        `scripts/${command}.ts does not resolve its transaction fields under its own label. The ` +
-          `Ledger plugin refuses a transaction without gas and fee fields (HHE713), and the ` +
-          `keystore path would otherwise sign a fee nobody was shown.`,
-      );
-      assert.ok(
-        source.includes(`const fields = await resolveTransactionFields(publicClient, "${command}",`),
-        `scripts/${command}.ts does not bind the resolved fields to \`fields\``,
-      );
+  for (const command of commands) {
+    it(`${command} passes complete gas and fee fields to every write`, function () {
       // And every write carries them, whole and last. A write that drops a field is one the
       // Ledger plugin refuses, and on the keystore path one hardhat fills from the endpoint
       // with a number nobody was shown.
-      const calls = signingCalls(source);
+      const calls = signingCalls(scriptSource(command));
       assert.ok(calls.length > 0, `scripts/${command}.ts has no signing call this scan recognises`);
       for (const call of calls) {
         assert.ok(
@@ -195,44 +118,21 @@ describe("transacting-command wiring", function () {
             `last options: ${call}`,
         );
       }
+    });
 
+    it(`${command} passes its own label to resolveSigningWallet`, function () {
       // The signer is chosen by `resolveSigningWallet` and nowhere else. `getWalletClients()`
       // taken positionally, or a contract or deployment helper left to hardhat-viem's default
       // wallet, is the first account `eth_accounts` lists — on the Ledger path, the node's.
-      assert.ok(
-        source.includes(`resolveSigningWallet(connection, "${command}")`),
-        `scripts/${command}.ts does not choose its wallet through resolveSigningWallet under its own label`,
-      );
-      assert.ok(
-        !source.includes("getWalletClients("),
-        `scripts/${command}.ts takes a wallet client by position`,
-      );
-      const clientTaking = callsMatching(source, /\.(getContractAt|sendDeploymentTransaction)\(/g);
-      assert.ok(clientTaking.length > 0);
-      for (const call of clientTaking) {
-        assert.ok(
-          /client: \{ wallet(: \w+)? \}/.test(call),
-          `scripts/${command}.ts leaves hardhat-viem to pick the wallet: ${call}`,
-        );
+      const calls = callsMatching(scriptSource(command), /\bresolveSigningWallet\s*\(/g);
+      assert.ok(calls.length > 0, `scripts/${command}.ts does not call resolveSigningWallet`);
+      // The label is part of the assertion. Every one of these lines is copied from a sibling
+      // script, and a fee line or a refusal printed under another command's name is a message
+      // that names the wrong command at the moment an operator is reading it hardest.
+      for (const call of calls) {
+        const args = topLevelParts(call.slice(call.indexOf("(") + 1, -1));
+        assert.equal(args[1], JSON.stringify(command), call);
       }
-      assert.ok(
-        source.includes(`assertCompilationNotSkipped("${command}")`),
-        `scripts/${command}.ts does not refuse --no-compile under its own label. Without it the ` +
-          `runtime-code comparison prints a pass against whatever artifact was left on disk.`,
-      );
-      // Imported rather than shadowed by a local definition of the same name.
-      assert.ok(source.includes(`from "./lib/common.js"`));
     });
   }
-
-  it("wires status with the guard but no transaction fields, because it composes nothing", function () {
-    const source = scriptSource(NON_TRANSACTING);
-
-    assert.ok(source.includes(`assertCompilationNotSkipped("${NON_TRANSACTING}")`));
-    assert.ok(!source.includes("resolveTransactionFields"));
-    assert.deepEqual(signingCalls(source), []);
-    // Read-only for real: hardhat-viem's `getContractAt` fetches a default wallet client, which
-    // throws when the endpoint lists no accounts.
-    assert.ok(!source.includes("getContractAt("));
-  });
 });

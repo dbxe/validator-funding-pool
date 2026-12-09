@@ -34,3 +34,36 @@ Module._load = function load(request, parent, isMain) {
   if (request === "node-hid" || request === "usb") refuse();
   return originalLoad.call(this, request, parent, isMain);
 };
+
+// A read-only getContractAt can silently ask hardhat-viem for its default wallet,
+// even after the command has selected a signer. Observe that fallback at runtime
+// because hardhat-viem caches the account list and may send no new RPC request.
+if (process.env.E2E_OBSERVE_DEFAULT_WALLET === "1") {
+  const path = require("node:path");
+  const { pathToFileURL } = require("node:url");
+  const internal = path.join(path.dirname(require.resolve("@nomicfoundation/hardhat-viem")), "internal");
+  const contracts = pathToFileURL(path.join(internal, "contracts.js")).href;
+  const clients = pathToFileURL(path.join(internal, "clients.js")).href;
+  const observed = `
+    export * from ${JSON.stringify(clients)};
+    import { getDefaultWalletClient as getDefault } from ${JSON.stringify(clients)};
+    console.error("[e2e] observing default wallet selection");
+    export function getDefaultWalletClient(...args) {
+      console.error("[e2e] command requested the default wallet");
+      return getDefault(...args);
+    }
+  `;
+
+  Module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === contracts && specifier === "./clients.js") {
+        return {
+          url: `data:text/javascript,${encodeURIComponent(observed)}`,
+          format: "module",
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}

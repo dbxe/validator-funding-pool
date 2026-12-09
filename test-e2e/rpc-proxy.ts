@@ -21,6 +21,7 @@ export interface RpcProxyOptions {
   hideAccounts?: boolean;
   /// Replace the reward in every `eth_feeHistory` answer with a value no other answer carries.
   markFees?: boolean;
+  onResponse?: (call: JsonRpcCall, reply: JsonRpcAnswer) => void;
 }
 
 /// A JSON-RPC endpoint in front of the local chain that forwards every request, rewriting the
@@ -72,6 +73,7 @@ export class RpcProxy {
                 result.reward = result.reward.map((row) => row.map(() => marked));
               }
             }
+            options.onResponse?.(call, reply);
             return reply;
           };
           const result = Array.isArray(body) ? await Promise.all(body.map(answer)) : await answer(body);
