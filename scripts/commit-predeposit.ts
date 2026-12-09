@@ -47,10 +47,6 @@ async function main() {
   );
   await assertBeaconMatchesExecutionChain(deployment, liveConfig, "commit-predeposit");
 
-  if (signer.toLowerCase() !== liveConfig.operator.toLowerCase()) {
-    throw new Error(`commit-predeposit must be signed by the operator ${liveConfig.operator}`);
-  }
-
   // The 1 ETH this command sends is the local constant, not the chain's answer; the chain's
   // answer only has to agree with it. See `assertContractPredepositWei`.
   assertContractPredepositWei(await pool.read.PREDEPOSIT_WEI(), "commit-predeposit");

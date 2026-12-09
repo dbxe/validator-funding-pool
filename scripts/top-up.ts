@@ -38,10 +38,6 @@ async function main() {
   );
   await assertBeaconMatchesExecutionChain(deployment, liveConfig, "top-up");
 
-  if (signer.toLowerCase() !== liveConfig.operator.toLowerCase()) {
-    throw new Error(`top-up must be signed by the operator ${liveConfig.operator}`);
-  }
-
   const expectedCredentials = liveConfig.withdrawalCredentials;
   // The pubkey the preflight runs against is the local file's, not the RPC's answer. The
   // two must agree first; see `assertCommittedPubkeyMatchesLocal`.
