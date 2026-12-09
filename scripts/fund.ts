@@ -129,16 +129,15 @@ async function main() {
       : pool.estimateGas.fund({ value: amount }),
   );
   // Final race-narrowing re-reads, and the last thing this script does before the
-  // transaction is composed. They cannot close the race, only shorten it: see
-  // "Plain-Transfer Funding" in ACCOUNTING.md for the one window where a plain transfer
-  // behaves differently from a reverting fund().
+  // transaction is composed. They cannot close the race, only shorten it: see the
+  // late-transfer example in README.md for the one window where a plain transfer behaves
+  // differently from a reverting fund().
   //
   // The beacon leg matters just as much as the on-chain leg here. The full preflight ran
   // before the funding review printed and before the operator started reading it, so this
   // removes the largest part of the window. What is left after it is NOT seconds: the nonce
   // and chain-id round trips, and on the Ledger path the device approval, which is unbounded
   // and cannot be followed by another check — the plugin signs and broadcasts in one call.
-  // `SECURITY.md` §5 states the whole window.
   await assertBeaconValidatorStillFresh(
     predeposit.pubkey,
     expectedCredentials,

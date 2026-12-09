@@ -68,8 +68,9 @@ function ledgerAccounts(): string[] {
 /// (`.../handlers/chain-id/chain-id-handler.js`). Verified by experiment on
 /// hardhat 3.12.0 against a local chain: pinned `1` against chain 31337 threw
 /// HHE708 before the wallet client was even obtained — nothing signed, nothing
-/// sent — and the matching pin ran the command normally. `SECURITY.md` §5 records
-/// the measurement, including what the pin does NOT close.
+/// sent — and the matching pin ran the command normally. It does NOT bind the chain
+/// id the transaction is signed with, which the signer fetches in a request of its own,
+/// so a dishonest endpoint still chooses that (`README.md`, "What can still go wrong").
 ///
 /// Read eagerly from the environment rather than through `configVariable()`,
 /// exactly like `LEDGER_ADDRESS`: the field is a plain number, not a

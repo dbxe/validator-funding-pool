@@ -59,7 +59,7 @@ async function main() {
   // Last read before the transaction is composed. Everything after this line is outside what
   // any check here can see — the nonce and chain-id round trips, then the unbounded device
   // approval, which no later check can follow because the plugin signs and broadcasts in one
-  // call. `SECURITY.md` §5 states the whole window.
+  // call.
   await assertBeaconValidatorStillFresh(pubkey, expectedCredentials, "top-up", headBalanceGwei);
   const hash = await pool.write.topUpValidator(fields);
   const receipt = await waitForSenderVerifiedReceipt(publicClient, hash, signer, "top-up");
