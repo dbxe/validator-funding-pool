@@ -469,6 +469,19 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assert.equal(await readPool<number>("state"), 0);
   });
 
+  it("commit-predeposit refuses a non-operator at gas estimation", async () => {
+    const before = await chain.rpc<string>("eth_blockNumber");
+    const result = expectFailure(
+      await runCommand({
+        script: "commit-predeposit",
+        env: asParticipant(),
+      }),
+    );
+    assertReadableFailure(result, "commit-predeposit", "eth_estimateGas failed");
+    assertOutputContains(result, "NotOperator");
+    assert.equal(await chain.rpc<string>("eth_blockNumber"), before);
+  });
+
   it("commit-predeposit submits the 1 ETH predeposit once absence is proven", async () => {
     const result = expectSuccess(
       await runCommand({ script: "commit-predeposit", env: asOperator() }),
@@ -563,6 +576,22 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
       assert.equal(await readPool<number>("state"), 1);
       assert.equal(await readPool<bigint>("fundingAttempt"), 0n);
     }
+  });
+
+  it("open-funding-attempt refuses a non-operator at gas estimation", async () => {
+    const before = await chain.rpc<string>("eth_blockNumber");
+    const result = expectFailure(
+      await runCommand({
+        script: "open-funding-attempt",
+        env: asParticipant({
+          PARTICIPANTS: `${operator.address},${participant.address}`,
+          FUNDING_TARGETS_GWEI: `${TARGET_GWEI},${TARGET_GWEI}`,
+        }),
+      }),
+    );
+    assertReadableFailure(result, "open-funding-attempt", "eth_estimateGas failed");
+    assertOutputContains(result, "NotOperator");
+    assert.equal(await chain.rpc<string>("eth_blockNumber"), before);
   });
 
   it("open-funding-attempt opens the declared participant set", async () => {
@@ -1086,6 +1115,19 @@ describe("commands, end to end", { timeout: 900_000 }, () => {
     assertOutputLacks(result, "top-up beacon");
     assertOutputLacks(result, "Topped up in block");
     assert.equal(await readPool<boolean>("topUpSubmitted"), false);
+  });
+
+  it("top-up refuses a non-operator at gas estimation", async () => {
+    const before = await chain.rpc<string>("eth_blockNumber");
+    const result = expectFailure(
+      await runCommand({
+        script: "top-up",
+        env: asParticipant(),
+      }),
+    );
+    assertReadableFailure(result, "top-up", "eth_estimateGas failed");
+    assertOutputContains(result, "NotOperator");
+    assert.equal(await chain.rpc<string>("eth_blockNumber"), before);
   });
 
   it("top-up submits the 31 ETH deposit", async () => {

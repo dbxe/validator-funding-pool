@@ -42,10 +42,6 @@ async function main() {
     "forwarder-untouched",
   );
 
-  if (signer.toLowerCase() !== liveConfig.operator.toLowerCase()) {
-    throw new Error(`open-funding-attempt must be signed by the operator ${liveConfig.operator}`);
-  }
-
   const fundingTargetsWei = fundingTargetsGwei.map((value) => value * GWEI);
   console.log(`Opening funding attempt for ${deployment.pool}`);
   for (let i = 0; i < participants.length; ++i) {
